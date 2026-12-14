@@ -17,7 +17,7 @@ from numba import njit
 from sunpy.coordinates.sun import carrington_rotation_number
 from surf.surf import ConeCME, SURF, add_cmes_to_input_series
 
-LON = 192
+LON = 288
 MAP_LON = 48
 FRAMES = 24
 STEP = 42
@@ -85,6 +85,19 @@ def density_snapshots(previous, q, speed, step_s, radii):
     substeps = int(np.ceil(extended.max()*step_s/(.85*dr_km)))
     density = transport_density(q,extended,substeps,step_s/(substeps*dr_km),inner_flux)
     return density[-1].copy(), density[0 if initial else 1:]/(radii[None,:,None]**2)
+
+
+def packed_tracks(frames, count, rays):
+    """Lossless per-ray prediction within each independently loaded block."""
+    last = np.zeros((count,rays,2),dtype=np.uint16)
+    lengths = np.array([len(rows) for rows in frames],dtype="<u2")
+    for rows in frames:
+        ids,cols = rows[:,:2].T
+        values = rows[:,2:].copy()
+        rows[:,2:] = values - last[ids,cols]
+        last[ids,cols] = values
+    planar = np.concatenate(frames,axis=0).astype("<u2",copy=False).view(np.uint8).reshape(-1,8).T
+    return lengths.tobytes()+planar.tobytes()
 
 
 def fill_subgrid(out, report, events):
@@ -294,7 +307,7 @@ def run(events, out, through, tail_days):
             state = {"v":np.column_stack([model._final_v_state[j] for j in range(LON)]),
                      "cme_r":rr[live],"cme_v":vv[live]}
             model._set_time_grid(buffertime=0*u.s)
-            file = f"fine-{first//FRAMES:03}.bin.gz"
+            file = f"wide-{first//FRAMES:03}.bin.gz"
             (out/file).write_bytes(gzip.compress(payload,compresslevel=6,mtime=0))
             chunks.append(dict(file=file,start=first,count=count))
             if first//FRAMES%12 == 0 or first+count == total:
@@ -316,13 +329,33 @@ def run(events, out, through, tail_days):
                   densityLogZero=DENSITY_LOG_ZERO,densityLogStep=DENSITY_LOG_STEP,chunks=chunks,
                   tracked=int(np.count_nonzero(reached>=0)),catalogEntries=len(events))
     write_catalog(out,events)
-    write_json(out/"fine.json",report)
+    write_json(out/"wide.json",report)
     print(f"{report['tracked']}/{len(events)} to {RADIAL_LIMIT_AU} AU; model grid {outer:.3f} AU; Neptune max {neptune:.3f} AU",flush=True)
 
 
 def write_catalog(out, events):
     catalog = gzip.compress(json.dumps(events,separators=(",",":")).encode(),compresslevel=6,mtime=0)
-    (out / "fine-events.json.gz").write_bytes(catalog)
+    (out / "wide-events.json.gz").write_bytes(catalog)
+
+
+def repack(out, meta):
+    if meta["format"] == "delta-log-u8-density-tracks-v3":
+        return
+    cells = len(meta["r"])*len(meta["lon"])
+    for part in meta["chunks"]:
+        path = out/part["file"]
+        old = gzip.decompress(path.read_bytes())
+        p = 2*part["count"]*cells
+        fields = old[:p]
+        rows = []
+        for _ in range(part["count"]):
+            n = int.from_bytes(old[p:p+2],"little")
+            rows.append(np.frombuffer(old,dtype="<u2",count=4*n,offset=p+2).reshape(-1,4).copy())
+            p += 2+8*n
+        assert p == len(old)
+        path.write_bytes(gzip.compress(fields+packed_tracks(rows,meta["catalogEntries"],len(meta["trackLon"])),
+                                       compresslevel=6,mtime=0))
+    meta["format"] = "delta-log-u8-density-tracks-v3"
 
 
 if __name__ == "__main__":
@@ -340,9 +373,10 @@ if __name__ == "__main__":
         data = [e for e in json.loads(payload) if model_time(e["first"]) <= args.through]
         catalog.write_bytes(gzip.compress(json.dumps(data,separators=(",",":")).encode(),compresslevel=6,mtime=0))
         run(data,path,args.through,args.tail_days)
-    meta = json.loads((path/"fine.json").read_text())
-    data = json.loads(gzip.decompress((path/"fine-events.json.gz").read_bytes()))
+    meta = json.loads((path/"wide.json").read_text())
+    data = json.loads(gzip.decompress((path/"wide-events.json.gz").read_bytes()))
     fill_subgrid(path,meta,data)
     write_catalog(path,data)
-    write_json(path/"fine.json",meta)
+    repack(path,meta)
+    write_json(path/"wide.json",meta)
     print(f"{meta['tracked']}/{len(data)} tracked ({meta.get('subgrid',0)} subgrid)",flush=True)

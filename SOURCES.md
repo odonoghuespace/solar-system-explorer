@@ -81,8 +81,8 @@
   to show relative structure more clearly. Magnetic flux-rope structure and a
   3D magnetic field are not modeled. See the [SURF paper](https://doi.org/10.1007/s11207-026-02738-7).
 - **Continuous 2000–2026 archive**: daily-scale equatorial speed and proton
-  density maps. The SURF/HUXt solver and CME tracers use 192 longitude rays
-  (1.875 degrees apart); the speed and density exports use 48. The wind and
+  density maps. The SURF/HUXt solver and CME tracers use 288 longitude rays
+  (1.25 degrees apart); the speed and density exports use 48. The wind and
   tracers carry their state between chunks on an inertial grid.
   The 33.5 AU target exceeds 1.1 times Neptune's maximum sampled distance
   (30.121 AU) from the viewer's JPL ephemeris over the run. The included catalogue
@@ -99,7 +99,8 @@
   not independent speed disturbances. Crossings are radial distances, not
   predicted Neptune impacts. Interpolation is for display.
   `data/surf-continuous/catalog-inputs.json.gz` records the normalized inputs;
-  `fine-events.json.gz` includes the track method and crossing frame.
+  `wide-events.json.gz` includes the track method and crossing frame. The
+  track coordinates use lossless per-ray delta coding within each block.
 - Archive density solves radial proton-number continuity with the prescribed
   HUXt speeds. An upwind finite-volume update transports `n*(r/AU)^2` across
   shells, assuming a uniform inner particle flux equivalent to 5 protons/cm³

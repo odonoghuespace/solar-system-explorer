@@ -12,11 +12,11 @@ export async function openCME(domain) {
     return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip')));
   }
   const [meta,events] = await Promise.all([
-    get(`${prefix}${history ? 'fine' : `surf-cme-20130411-${domain}`}.json`,'json'),
-    history ? inflate('fine-events.json.gz').then(r => r.json()) : null,
+    get(`${prefix}${history ? 'wide' : `surf-cme-20130411-${domain}`}.json`,'json'),
+    history ? inflate('wide-events.json.gz').then(r => r.json()) : null,
   ]);
   if (history) {
-    if (meta.format !== 'delta-log-u8-density-tracks-v2') throw new Error('Unknown archive data format.');
+    if (meta.format !== 'delta-log-u8-density-tracks-v3') throw new Error('Unknown archive data format.');
     meta.events = events;
   }
   const first = Date.parse(history ? meta.first : meta.event.firstObservedUtc);
@@ -38,6 +38,30 @@ export async function openCME(domain) {
   const pending = new Map();
   const MAX_BLOCKS = 10;
 
+  function decodeTracks(bytes, part) {
+    const head = part.count*2*cells;
+    const sizes = new Uint16Array(bytes,head,part.count);
+    const body = new Uint8Array(bytes,head+2*part.count);
+    const n = sizes.reduce((sum,len) => sum+len,0);
+    if (body.length !== 8*n) throw new Error('Invalid archive track block.');
+    const prev = new Map();
+    let at = 0;
+    return Array.from(sizes,len => {
+      const rows = new Uint16Array(4*len);
+      for (let i = 0; i < len; i++,at++) {
+        const word = k => body[(2*k)*n+at] | body[(2*k+1)*n+at]<<8;
+        const id = word(0), ray = word(1);
+        if (id >= events.length || ray >= ntl) throw new Error('Invalid archive tracer index.');
+        const key = id*ntl+ray, last = prev.get(key) ?? 0;
+        const front = (word(2)+(last & 65535)) & 65535;
+        const rear = (word(3)+(last >>> 16)) & 65535;
+        prev.set(key,front | rear<<16);
+        rows.set([id,ray,front,rear],i*4);
+      }
+      return rows;
+    });
+  }
+
   function block(index) {
     if (cache.has(index)) {
       const bytes = cache.get(index);
@@ -48,19 +72,8 @@ export async function openCME(domain) {
     if (!pending.has(index)) {
       const part = meta.chunks[index];
       const promise = inflate(part.file).then(r => r.arrayBuffer()).then(bytes => {
-        const offsets = [];
-        if (history) {
-          const coords = new Uint16Array(bytes);
-          let p = part.count*cells;
-          for (let i = 0; i < part.count; i++) {
-            offsets.push(p);
-            const count = coords[p];
-            if (count === undefined) throw new Error('Incomplete archive track block.');
-            p += 1+4*count;
-          }
-          if (p !== coords.length) throw new Error('Invalid archive track block.');
-        } else if (bytes.byteLength !== part.count*bytesPerFrame) throw new Error('Incomplete CME frame block.');
-        const data = {bytes,offsets};
+        if (!history && bytes.byteLength !== part.count*bytesPerFrame) throw new Error('Incomplete CME frame block.');
+        const data = {bytes,tracks:history ? decodeTracks(bytes,part) : null};
         if (cache.size >= MAX_BLOCKS) cache.delete(cache.keys().next().value);
         cache.set(index,data);
         return data;
@@ -74,7 +87,7 @@ export async function openCME(domain) {
     meta, first, boundary, last:last ?? times.at(-1), times, history,
     async frame(index) {
       const k = Math.floor(index / meta.framesPerFile);
-      const {bytes,offsets} = await block(k);
+      const {bytes,tracks:decoded} = await block(k);
       const part = meta.chunks[k];
       const offset = (index-part.start)*bytesPerFrame;
       // Warm the neighbouring block when approaching either edge.
@@ -93,8 +106,8 @@ export async function openCME(domain) {
           return result;
         };
         const ix = index-part.start, base = ix*cells;
-        const raw = new Uint16Array(bytes), pos = offsets[ix], tracks = new Map();
-        for (let p = pos+1; p < pos+1+4*raw[pos]; p += 4) {
+        const raw = decoded[ix], tracks = new Map();
+        for (let p = 0; p < raw.length; p += 4) {
           const id = raw[p], j = raw[p+1];
           if (id >= events.length || j >= ntl) throw new Error('Invalid archive tracer index.');
           if (!tracks.has(id)) tracks.set(id,new Float32Array(2*ntl).fill(NaN));

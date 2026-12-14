@@ -12,7 +12,8 @@ catalog of planetary satellites.
 - Scrub 1900–2100, type a UTC date/time, or play at a selectable rate.
 - Turn on orbit traces and pole arrows independently. The arrow indicates the
   IAU body-frame north pole (not angular momentum for retrograde bodies).
-- **Overview** exaggerates sizes and spreads out local moon orbits when focused.
+- **Overview** enlarges unfocused bodies for visibility. In a focused planet
+  system, the planet, its rings, moons and moon orbits enlarge together.
   **True scale** uses physical radii and distances. It is normal for unfocused
   moons and planets to be tiny at wide zoom.
 - **Parker spiral** shows a rotating guide and radially moving wind tracers in
@@ -30,7 +31,7 @@ catalog of planetary satellites.
   least 1.1 times Neptune's heliocentric distance throughout this span. The
   2027 propagation tail lets the last recorded launches reach that distance.
   All represented CME tracks can overlap; click one to follow that event.
-  The outlines use 192 longitude rays (1.875 degrees apart); the speed and
+  The outlines use 288 longitude rays (1.25 degrees apart); the speed and
   density maps use 48. Use **Density × r²** to see distant compressions.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded

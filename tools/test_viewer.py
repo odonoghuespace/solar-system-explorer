@@ -101,6 +101,27 @@ def main():
         true = state(page)
         assert abs(body(true,699)["radius"]-60268/149597870.7)<1e-12
         assert radius(true)<radius(wide)
+        scale = body(wide,699)["radius"]/body(true,699)["radius"]
+        assert abs(scale-2.4) < 1e-10
+        for key in (699,606,602):
+            full, actual = body(wide,key), body(true,key)
+            assert abs(full["radius"]-actual["radius"]*scale) < 1e-12
+            assert abs(full["frameScale"]-actual["frameScale"]*scale) < 1e-12
+            assert full["ringExtent"] == actual["ringExtent"]
+            if key != 699:
+                for i in range(3):
+                    assert abs(full["orbitSample"][i]-actual["orbitSample"][i]*scale) < 2e-10
+                    a = full["position"][i]-body(wide,699)["position"][i]
+                    b = actual["position"][i]-body(true,699)["position"][i]
+                    assert abs(a-b*scale) < 1e-12
+        for i in range(3):
+            assert abs((wide["camera"][i]-wide["target"][i])/scale -
+                       (true["camera"][i]-true["target"][i])) < 1e-10
+        page.get_by_role("button", name="Overview",exact=True).click()
+        wait(page,"solarQA.state().overview && solarQA.state().bodies.find(b=>b.id===699).radius > .0009")
+        assert abs(radius(state(page))-radius(wide)) < 1e-10
+        page.get_by_role("button", name="True scale").click()
+        wait(page,"!solarQA.state().overview && solarQA.state().bodies.find(b=>b.id===699).radius < .0005")
         page.get_by_role("button", name="Rotation axes").click()
         page.get_by_role("button", name="Orbit lines").click()
         wait(page, "solarQA.state().axesOn && !solarQA.state().orbitsOn && !solarQA.state().bodies.some(b=>b.line)")
@@ -179,8 +200,10 @@ def main():
         capture(page,args.out,"cme-outer")
         held = page.evaluate("""async () => {
           const original = window.fetch;
+          let release;
+          const delayed = new Promise(resolve => { release = resolve; });
           window.fetch = async (url, ...args) => {
-            if (String(url).includes('outer-13.bin.gz')) await new Promise(r => setTimeout(r, 850));
+            if (String(url).includes('outer-13.bin.gz')) await delayed;
             return original(url, ...args);
           };
           const slider = document.querySelector('#run-frame');
@@ -193,6 +216,7 @@ def main():
             samples.push(visible && frame === 140 && traceVertices > 0);
           }
           window.fetch = original;
+          release();
           return samples;
         }""")
         assert all(held), held

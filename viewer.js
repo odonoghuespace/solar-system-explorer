@@ -20,6 +20,7 @@ const requestedDate = query.get('date');
 if (requestedDate && Number.isFinite(Date.parse(requestedDate))) time = clamp(Date.parse(requestedDate), START, END);
 let selected = 0, overview = true, orbitsOn = true, axesOn = false, playing = false;
 let catalog, planets, renderer, controls, wind, stamp = null, frameFit = false, renderedTime;
+let zoomScale = 1;
 let frameSystemWhenReady = false, factsStamp = '';
 const views = new Map(), bodies = new Map(), openSystems = new Set();
 const packs = new Map(), pending = new Map();
@@ -238,7 +239,6 @@ function createBody(body, sphere) {
   axis.add(bar, tip);
   frame.add(axis);
   scene.add(group);
-  mesh.userData.bodyId = body.id;
   const label = document.createElement('button');
   label.className = 'world-label';
   label.tabIndex = -1;
@@ -247,8 +247,11 @@ function createBody(body, sphere) {
   label.addEventListener('click', () => choose(body.id));
   labelRoot.append(label);
   const view = { body, group, frame, mesh, axis, label,
-    ring: null, line: body.parent ? orbitLine(body) : null, radius: 0, world: new T.Vector3() };
+    line: body.parent ? orbitLine(body) : null, radius: 0, world: new T.Vector3() };
   view.ring = rings(view);
+  view.ringExtent = Math.max(1,...view.ring.children.map(ring => ring.geometry.parameters.outerRadius));
+  for (const part of [mesh,...view.ring.children]) part.userData.bodyId = body.id;
+  mesh.scale.set(1,body.radii[2]/body.radii[0],body.radii[1]/body.radii[0]);
   views.set(body.id, view);
   if (!body.parent || body.parent === 10) setMap(view);
   return view;
@@ -258,14 +261,14 @@ function radius(body, system) {
   const trueRadius = body.radii[0]/catalog.auKm;
   if (!overview) return trueRadius;
   if (body.id === 10) return trueRadius*55;
+  if (system > 10 && (system === body.id || system === body.parent)) return trueRadius*systemScale(system);
   if (body.parent === 10) {
-    if (system === body.id) return trueRadius * 1.55;
     return .045 + .36 * Math.sqrt(body.radii[0]/71492);
   }
-  return Math.max(trueRadius*3, 0.0000004 * Math.sqrt(body.radii[0]/8));
+  return trueRadius;
 }
 
-function moonStretch(id) {
+function systemScale(id) {
   if (!overview) return 1;
   return ({399: 4, 499: 6, 599: 2.4, 699: 2.4, 799: 2.2, 899: 2.2})[id] ?? 2;
 }
@@ -279,7 +282,7 @@ function drawOrbit(view, pack, et, parent, stretch) {
   if (!index) { view.line.visible = false; return; }
   const span = body.period * DAY;
   const phase = Math.floor((et-index.start)/(span/24));
-  const key = `${index.start}:${phase}:${stretch}`;
+  const key = `${index.start}:${phase}`;
   if (key !== view.orbitKey) {
     view.orbitKey = key;
     const middle = index.start + (phase+.5)*span/24;
@@ -287,13 +290,14 @@ function drawOrbit(view, pack, et, parent, stretch) {
     const attr = view.line.geometry.getAttribute('position');
     for (let i = 0; i < attr.count; i++) {
       const p = packPosition(pack, body.id, a+(b-a)*i/(attr.count-1));
-      putVector(scratch, p ?? [0,0,0], stretch/catalog.auKm);
+      putVector(scratch, p ?? [0,0,0]);
       attr.setXYZ(i, scratch.x, scratch.y, scratch.z);
     }
     attr.needsUpdate = true;
     view.line.geometry.setDrawRange(0, attr.count);
   }
   view.line.position.copy(parent);
+  view.line.scale.setScalar(stretch);
   view.line.visible = orbitsOn;
 }
 
@@ -307,7 +311,7 @@ function updateState() {
   stamp = updateKey;
   renderedTime = time;
   for (const view of views.values()) {
-    const {body, group, frame, mesh, axis, ring, line, world} = view;
+    const {body, group, frame, mesh, axis, line, world} = view;
     const isMoon = body.parent && body.parent !== 10;
     const visible = !isMoon || (system === body.parent && !!active);
     group.visible = !!visible;
@@ -316,7 +320,7 @@ function updateState() {
     const physical = isMoon ? packPosition(active, body.id, et)
       : body.id === 10 ? [0,0,0] : packPosition(planets, body.id, et);
     if (!physical) { group.visible = false; continue; }
-    putVector(world, physical, (isMoon ? moonStretch(body.parent) : 1)/catalog.auKm);
+    putVector(world, physical, (isMoon ? systemScale(body.parent) : 1)/catalog.auKm);
     if (isMoon) {
       world.add(views.get(body.parent).world);
       setMap(view);
@@ -327,10 +331,7 @@ function updateState() {
     group.position.copy(world);
     materials.get(mesh.material)?.value.copy(world).negate().normalize();
     view.radius = radius(body, system);
-    mesh.scale.set(view.radius, view.radius * body.radii[2]/body.radii[0],
-      view.radius * body.radii[1]/body.radii[0]);
-    axis.scale.setScalar(view.radius);
-    ring.scale.setScalar(view.radius);
+    frame.scale.setScalar(view.radius);
     const pose = attitude(body.orientation, et, catalog.matrix);
     if (pose) {
       basis.makeBasis(xAxis.fromArray(pose.prime), yAxis.fromArray(pose.north),
@@ -339,7 +340,7 @@ function updateState() {
     }
     axis.visible = axesOn && !!pose;
     if (line && orbitsOn) {
-      if (isMoon) drawOrbit(view, active, et, views.get(body.parent).world, moonStretch(body.parent));
+      if (isMoon) drawOrbit(view, active, et, views.get(body.parent).world, systemScale(body.parent));
       else drawOrbit(view, planets, et, views.get(10).world, 1);
     }
   }
@@ -359,11 +360,18 @@ function updateState() {
     frameCamera(false, true);
   } else if (frameFit && (!item || item.group.visible)) {
     frameFit = false;
+    zoomScale = 1;
     frameCamera();
   } else {
     focusOffset.subVectors(target, lastTarget);
-    camera.position.add(focusOffset);
-    controls.target.add(focusOffset);
+    if (zoomScale !== 1) {
+      camera.position.sub(lastTarget).multiplyScalar(zoomScale).add(target);
+      controls.target.sub(lastTarget).multiplyScalar(zoomScale).add(target);
+      zoomScale = 1;
+    } else {
+      camera.position.add(focusOffset);
+      controls.target.add(focusOffset);
+    }
     lastTarget.copy(target);
   }
   const dataStamp = `${selected}/${Math.floor(time/30000)}/${!!active}`;
@@ -401,7 +409,7 @@ function frameCamera(top = false, moons = false) {
   const width = dom.clientWidth;
   const mobile = width < 620;
   const size = view?.radius ?? .004;
-  const ringExtent = view?.body.id === 699 ? 2.28 : 1;
+  const ringExtent = view?.ringExtent ?? 1;
   let distance = selected ? size * ringExtent * (mobile ? 8.5 : 5.5) : (mobile ? 112 : 61);
   if (wind?.mode === 'cme' && !selected) distance = wind.radius * (mobile ? 3.7 : 2.8);
   if (selected === CME) {
@@ -441,6 +449,7 @@ function choose(id,track=null) {
   }
   const hadFocus = document.activeElement?.classList.contains('body-button');
   selected = id;
+  zoomScale = 1;
   frameFit = true;
   frameSystemWhenReady = false;
   factsStamp = '';
@@ -486,7 +495,7 @@ function updateFacts() {
   fact('Radius', `${fmt.format(body.radii[0])} km`);
   if (planet && view.group.visible) fact('From Sun', `${fmt.format(view.world.length())} AU`);
   if (isMoon && view.group.visible) fact('From parent',
-    `${fmt.format(view.world.distanceTo(views.get(parent.id).world) * catalog.auKm / moonStretch(parent.id))} km`);
+    `${fmt.format(view.world.distanceTo(views.get(parent.id).world) * catalog.auKm / systemScale(parent.id))} km`);
   if (body.orientation) {
     const pose = attitude(body.orientation, epochSeconds(time,catalog.leap), catalog.matrix);
     const obliquity = Math.acos(clamp(pose.north[1]*(pose.retrograde ? -1 : 1), -1, 1))/DEG;
@@ -513,7 +522,7 @@ function labels() {
     const {group, world, label, body} = view;
     xy.copy(world).project(camera);
     const x = (xy.x*.5+.5)*width, y = (1-xy.y)*.5*height;
-    const offset = Math.min(260, view.radius * height /
+    const offset = Math.min(260, view.radius * view.ringExtent * height /
       (2*Math.tan(camera.fov*DEG/2)*Math.max(.00000001,distanceTo(world))));
     const y0 = y+offset+12;
     const w = body.name.length*7+12;
@@ -616,9 +625,13 @@ function bind() {
     $('axes').setAttribute('aria-pressed', String(axesOn));
   };
   for (const btn of document.querySelectorAll('[data-scale]')) btn.onclick = () => {
-    overview = btn.dataset.scale === 'overview';
+    const next = btn.dataset.scale === 'overview';
+    if (next === overview) return;
+    const view = views.get(selected);
+    const before = view && radius(view.body,activeSystem());
+    overview = next;
+    if (before) zoomScale *= radius(view.body,activeSystem())/before;
     for (const b of document.querySelectorAll('[data-scale]')) b.setAttribute('aria-pressed', String(b === btn));
-    if (selected) frameFit = true;
   };
   window.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey || $('information').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
@@ -637,7 +650,8 @@ function bind() {
     const r = dom.getBoundingClientRect();
     const ray = new T.Raycaster();
     ray.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1, 1-(e.clientY-r.top)/r.height*2),camera);
-    const hit = ray.intersectObjects([...views.values()].filter(v => v.group.visible).map(v => v.mesh), false)[0];
+    const hit = ray.intersectObjects([...views.values()].filter(v => v.group.visible)
+      .flatMap(v => [v.mesh,...v.ring.children]),false)[0];
     const disturbance = wind.hit(ray.ray);
     if (disturbance && disturbance.distance < (hit?.distance ?? Infinity)) choose(CME,disturbance.id);
     else if (hit) choose(hit.object.userData.bodyId);
@@ -728,7 +742,9 @@ async function main() {
       cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,
         texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),
-        tilt:v.frame.quaternion.toArray(), line:v.line?.visible ?? false}))})
+        tilt:v.frame.quaternion.toArray(), frameScale:v.frame.scale.x, ringExtent:v.ringExtent,
+        line:v.line?.visible ?? false, orbitSample:v.line?.visible
+          ? Array.from(v.line.geometry.attributes.position.array.slice(0,3),n => n*v.line.scale.x) : null}))})
   };
   requestAnimationFrame(animate);
 }
