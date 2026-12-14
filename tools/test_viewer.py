@@ -30,7 +30,8 @@ def target(page, id):
 
 def canvas_pixels(page, minimum_colors=40):
     # Directly read the preserved QA framebuffer, not the HTML overlays.
-    values = page.evaluate("""() => {
+    values = page.evaluate("""async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const canvas = document.querySelector('#scene canvas');
       const sample = document.createElement('canvas');
       sample.width=120; sample.height=90;
@@ -157,6 +158,37 @@ def main():
         page.wait_for_timeout(250)
         assert canvas_pixels(page,90) != old
         capture(page,args.out,"surf")
+        page.locator("#wind-mode").select_option("cme")
+        wait(page,"solarQA.state().wind==='cme' && solarQA.state().cme.traceVertices>0")
+        assert state(page)["cme"]["domain"] == "outer"
+        assert float(page.locator("#run-frame").get_attribute("max")) > 280
+        page.locator("#run-frame").fill("140")
+        wait(page,"solarQA.state().cme.frame===140")
+        assert 95 < state(page)["cme"]["day"] < 105
+        assert state(page)["cme"]["traceVertices"] > 0
+        capture(page,args.out,"cme-outer")
+        speed_pixels = canvas_pixels(page,95)
+        page.locator("#cme-field").select_option("scaled")
+        wait(page,"document.querySelector('#legend-unit').textContent.includes('AU')")
+        assert canvas_pixels(page,95) != speed_pixels
+        page.get_by_role("checkbox",name="CME boundary").uncheck()
+        wait(page,"solarQA.state().cme.traceVertices===0")
+        page.get_by_role("checkbox",name="CME boundary").check()
+        wait(page,"solarQA.state().cme.traceVertices>0")
+        page.locator("#cme-inner").click()
+        wait(page,"solarQA.state().cme.domain==='inner' && solarQA.state().cme.frame>=0")
+        assert state(page)["cme"]["day"] < 2
+        page.locator("#cme-field").select_option("density")
+        wait(page,"document.querySelector('#legend-unit').textContent.includes('protons')")
+        before = state(page)["cme"]["frame"]
+        page.get_by_role("button",name="Play model run").click()
+        wait(page,f"solarQA.state().cme.frame>{before}")
+        page.get_by_role("button",name="Pause model run").click()
+        capture(page,args.out,"cme-inner")
+        page.get_by_role("button",name="Jump to CME launch").click()
+        wait(page,"Math.abs(solarQA.state().cme.day) < .08")
+        page.locator("#wind-mode").select_option("surf")
+        wait(page,"solarQA.state().wind==='surf' && document.querySelector('#legend-unit').textContent==='km/s'")
         mobile = browser.new_page(viewport={"width":390,"height":844}, has_touch=True, is_mobile=True, device_scale_factor=1)
         mobile.on("pageerror", lambda error: failures.append(str(error)))
         mobile.on("response", lambda r: failures.append(f"{r.status} {r.url}") if r.status >= 400 else None)
@@ -171,9 +203,14 @@ def main():
         target(mobile,801)
         wait(mobile,"solarQA.state().bodies.find(b=>b.id===801).texture")
         assert mobile.locator("#scrub").is_visible()
+        mobile.locator("#wind-mode").select_option("cme")
+        wait(mobile,"solarQA.state().cme.traceVertices>0")
+        assert mobile.locator("#cme-field").is_visible()
+        canvas_pixels(mobile,95)
+        capture(mobile,args.out,"mobile-cme")
         assert not failures, failures
         browser.close()
-    print("Desktop/mobile WebGL pixels, textures, ephemeris endpoints, controls and SURF passed.")
+    print("Desktop/mobile WebGL pixels, ephemerides, controls, SURF and both CME domains passed.")
 
 
 if __name__ == "__main__":

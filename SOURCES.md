@@ -63,14 +63,28 @@
   University of Reading Space Science, v1.1.0, HUXt solver, 0° latitude,
   21.5–430 solar radii. This independently scrubbed example has a synthetic
   corotating fast/slow boundary and contains no observed event. The canvas
-  shows modeled radial speed in km/s on a solar-equatorial slice, not a 3D
-  field volume or a solution out to the outer planets.
+  shows modeled radial speed in km/s on a solar-equatorial slice.
+- **CME:** SURF v1.1.0 `hydro-pui` (compressible radial solver with approximate
+  pickup-ion deceleration), 96 longitude bins, 0° latitude, synthetic rotating
+  fast/slow wind. One 850 km/s, 60°-wide cone injects plasma at 0.1 AU for
+  12 hours, with 600 protons/cm³ and 1 MK at the boundary. The 32.02 AU run
+  uses 8 solar-radius cells, 215 days of spin-up, and about 209 days after
+  launch. A separate 2 AU run with the same launch uses 1.5 solar-radius cells
+  to show the early phase. They are not stitched into a single trajectory.
+- Gold lines follow SURF's front and rear tracers. They are not shock contours:
+  compression can propagate ahead of them. The earliest front tracer crosses
+  30 AU around day 101; this is not a Neptune encounter or a forecast. Density
+  is logarithmic; density × (r/AU)² removes the leading geometric dilution
+  to show relative structure more clearly. Magnetic flux-rope structure and a
+  3D magnetic field are not modeled. See the [SURF paper](https://doi.org/10.1007/s11207-026-02738-7).
 
 ## Reproduce
 
 ```sh
 python tools/export_ephemeris.py --kernels /path/to/naif/kernels --satellites /path/to/satellite/kernels
 python tools/export_surf.py
+python tools/export_surf_cme.py inner outer
+python tools/pack_surf_cme.py
 python tools/test_viewer.py http://localhost:8769
 ```
 

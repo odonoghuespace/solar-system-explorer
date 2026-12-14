@@ -376,6 +376,7 @@ function frameCamera(top = false, moons = false) {
   const ringExtent = view?.body.id === 699 ? 2.28 : 1;
   let distance = selected ? size * ringExtent * (mobile ? 8.5 : 5.5) : (mobile ? 112 : 61);
   if (wind?.mode === 'surf' && !selected) distance = 4.35;
+  if (wind?.mode === 'cme' && !selected) distance = wind.radius * (mobile ? 3.7 : 2.8);
   controls.target.copy(target);
   if (moons) {
     const system = activeSystem(), center = views.get(system);
@@ -616,7 +617,7 @@ async function main() {
   // The centered meridian of an east-positive map is +X; east lies toward -Z.
   for (const body of catalog.bodies) createBody(body, sphere);
   wind = makeWind(T, scene, catalog.auKm, mode => {
-    if (mode === 'surf') choose(0);
+    if (mode === 'surf' || mode === 'cme') choose(0);
     stamp = null;
   }, notice);
   bind();
@@ -639,6 +640,7 @@ async function main() {
       if (time >= END) playToggle();
     }
     updateState();
+    wind.tick(now);
     controls.update();
     stars.position.copy(camera.position);
     renderer.render(scene,camera);
@@ -648,7 +650,7 @@ async function main() {
   if (query.has('qa')) window.solarQA = {
     state: () => ({time, renderedTime, selected, overview, target:target.toArray(), camera:camera.position.toArray(),
       controlsTarget:controls.target.toArray(), count:views.size, orbitsOn, axesOn, playing,
-      renderer:renderer.info.render, wind:wind.mode, surf:wind.ready,
+      renderer:renderer.info.render, wind:wind.mode, surf:wind.ready, cme:wind.cmeState,
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,
         texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),
         tilt:v.frame.quaternion.toArray(), line:v.line?.visible ?? false}))})
