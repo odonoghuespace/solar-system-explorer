@@ -716,7 +716,7 @@ async function main() {
     },
     state: () => ({time, renderedTime, selected, overview, target:target.toArray(), camera:camera.position.toArray(),
       controlsTarget:controls.target.toArray(), count:views.size, orbitsOn, axesOn, playing,
-      renderer:renderer.info.render, wind:wind.mode,
+      renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState,
       cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,
         texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),

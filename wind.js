@@ -1,4 +1,4 @@
-import { parkerAzimuth } from './ephemeris.js';
+import { DAY, parkerAzimuth, wrap } from './ephemeris.js';
 import { openCME, frameAtUtc, metric, tracerSegments, tracerTarget } from './surf-cme.js';
 
 export function makeWind(T, scene, auKm, onChange, clock) {
@@ -8,6 +8,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   scene.add(group);
   const guides = new T.Group();
   group.add(guides);
+  const parkerSource = .08, parkerSpan = 31.92, tracersPerArm = 17;
   const material = new T.LineBasicMaterial({color:0x57c4b8, transparent:true,
     opacity:.43, depthWrite:false});
   for (let i = 0; i < 10; i++) {
@@ -17,9 +18,20 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     line.frustumCulled = false;
     guides.add(line);
   }
+  const flowGeometry = new T.BufferGeometry();
+  const flow = new T.BufferAttribute(new Float32Array(guides.children.length*tracersPerArm*3),3);
+  const flowColors = new T.BufferAttribute(new Float32Array(flow.array.length),3);
+  flowGeometry.setAttribute('position',flow);
+  flowGeometry.setAttribute('color',flowColors);
+  const tracers = new T.Points(flowGeometry,new T.PointsMaterial({ vertexColors:true, size:3,
+    sizeAttenuation:false, transparent:true, depthWrite:false }));
+  tracers.frustumCulled = false;
+  tracers.renderOrder = 1;
+  guides.add(tracers);
   let mode = 'off', oldSpeed, plasma = null;
   let domain = 'outer', generation = 0, cmeFrame = -1, modelPlaying = false;
-  let cmeDay = null, requestedFrame = -1, cmePending = false;
+  let cmeDay = null, requestedFrame = -1, failedFrame = -1, cmePending = false;
+  let parkerTime = 0, parkerPhase = 0, parkerTravel = 0, parkerEpoch;
   const cmeRuns = new Map();
   const cmeMeshes = new Map();
   const cmeCache = new Map();
@@ -42,17 +54,36 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   function drawParker() {
     const speed = Number($('wind-speed').value);
     $('speed-value').textContent = `${speed} km/s`;
-    if (speed === oldSpeed) return;
-    oldSpeed = speed;
-    for (const [i, line] of guides.children.entries()) {
-      const attr = line.geometry.getAttribute('position');
-      for (let j = 0; j < attr.count; j++) {
-        const r = .08 + 31.92*j/(attr.count-1);
-        const phi = parkerAzimuth(r, .08, speed, i * Math.PI/5, auKm);
-        attr.setXYZ(j, r*Math.cos(phi), 0, -r*Math.sin(phi));
+    const seconds = (parkerTime-parkerEpoch)/1000;
+    parkerPhase = wrap(seconds/(25.38*DAY),1)*2*Math.PI;
+    parkerTravel = wrap(seconds*speed/auKm,parkerSpan);
+    guides.rotation.y = parkerPhase;
+    const arms = guides.children.length-1;
+    if (speed !== oldSpeed) {
+      oldSpeed = speed;
+      for (let i = 0; i < arms; i++) {
+        const attr = guides.children[i].geometry.getAttribute('position');
+        for (let j = 0; j < attr.count; j++) {
+          const r = parkerSource + parkerSpan*j/(attr.count-1);
+          const phi = parkerAzimuth(r,parkerSource,speed,i*2*Math.PI/arms,auKm);
+          attr.setXYZ(j,r*Math.cos(phi),0,-r*Math.sin(phi));
+        }
+        attr.needsUpdate = true;
       }
-      attr.needsUpdate = true;
     }
+    // Rotation cancels the change in each particle's spiral azimuth as it
+    // moves outwards: the guide winds up, but its plasma travels radially.
+    for (let i = 0; i < arms; i++) {
+      for (let j = 0; j < tracersPerArm; j++) {
+        const r = parkerSource + wrap(parkerTravel+parkerSpan*(j+i/arms)/tracersPerArm,parkerSpan);
+        const phi = parkerAzimuth(r,parkerSource,speed,i*2*Math.PI/arms,auKm);
+        const idx = i*tracersPerArm+j;
+        flow.setXYZ(idx,r*Math.cos(phi),.00005,-r*Math.sin(phi));
+        const fade = Math.min(1,(r-parkerSource)*8,(parkerSource+parkerSpan-r)*2);
+        flowColors.setXYZ(idx,.42*fade,.94*fade,.81*fade);
+      }
+    }
+    flow.needsUpdate = flowColors.needsUpdate = true;
   }
 
   function colorAt(value, min=250, max=750) {
@@ -132,20 +163,17 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     const token = ++generation;
     requestedFrame = k;
     cmePending = true;
-    let rendered = false;
     try {
       const frame = await run.frame(k);
-      if (token === generation && mode === 'cme') {
-        showCME(run,frame,k);
-        rendered = true;
-      }
+      const wanted = frameAtUtc(run.times,clock.now());
+      if (token === generation && mode === 'cme' && wanted >= 0 && (modelPlaying || k === wanted)) showCME(run,frame,k);
     } catch (error) {
-      if (token === generation) $('run-note').textContent = error.message;
+      if (token === generation) failedFrame = k;
     } finally {
       if (token === generation) {
         requestedFrame = -1;
         cmePending = false;
-        if (rendered) syncCME(clock.now());
+        syncCME(clock.now());
       }
     }
   }
@@ -158,9 +186,12 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     $('run-frame').value = inRange ? k : ms < run.first ? 0 : run.times.length-1;
     $('run-play').disabled = false;
     $('run-value').textContent = inRange ? utc.format(ms) : '';
-    $('run-note').textContent = !inRange ? 'Outside this run. Play from 11 Apr 2013.'
+    if (k !== failedFrame) failedFrame = -1;
+    const note = !inRange ? 'Outside this run. Play from 11 Apr 2013.'
+      : k === failedFrame && k >= 0 ? 'Frame unavailable. Move the slider to retry.'
       : ms < run.boundary ? 'First seen 07:24 UTC. Model starts at 0.1 AU at 11:54 UTC.'
       : 'Observed CME · 743 km/s · 48° half-width';
+    $('run-note').textContent = note;
     if (!inRange) {
       if (cmePending || cmeFrame !== -1) ++generation;
       cmePending = false;
@@ -169,22 +200,15 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       cmeMeshes.get(domain).visible = false;
       outline.visible = false;
     } else {
-      // Don't continually cancel frame reads at fast playback rates. A seek
-      // while paused or a loop back to the start invalidates stale frames.
-      const seek = modelPlaying ? k < Math.max(cmeFrame,requestedFrame)
-        : (requestedFrame >= 0 ? k !== requestedFrame : Math.abs(k-cmeFrame) > 1);
+      // Leave the current map and outline in place until the new frame is
+      // ready. Only invalidate stale reads, not the displayed geometry.
+      const seek = cmePending && (modelPlaying ? k < requestedFrame : k !== requestedFrame);
       if (seek) {
         ++generation;
         requestedFrame = -1;
         cmePending = false;
-        if (k !== cmeFrame) {
-          cmeMeshes.get(domain).visible = false;
-          outline.visible = false;
-          cmeFrame = -1;
-          cmeDay = null;
-        }
       }
-      if (k !== cmeFrame && !cmePending) void drawCME(k);
+      if (k !== cmeFrame && k !== failedFrame && !cmePending) void drawCME(k);
     }
   }
 
@@ -201,7 +225,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     domain = next;
     const token = ++generation;
     cmePending = true;
-    cmeFrame = requestedFrame = -1;
+    cmeFrame = requestedFrame = failedFrame = -1;
     cmeDay = null;
     $('run-frame').disabled = true;
     $('run-play').disabled = true;
@@ -279,11 +303,16 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       await chooseDomain('outer',true);
       return;
     }
-    if (mode === 'parker') drawParker();
+    if (mode === 'parker') {
+      parkerTime = clock.now();
+      parkerEpoch ??= parkerTime;
+      drawParker();
+    }
     onChange(mode);
   };
   return {
     get mode() { return mode; },
+    get parkerState() { return {phase:parkerPhase, travel:parkerTravel}; },
     get radius() { return currentCME()?.meta.r.at(-1) ?? 32; },
     get extent() { return visiblePlasma()?.extent ?? 0; },
     get waiting() { return mode === 'cme' && cmePending; },
@@ -324,6 +353,10 @@ export function makeWind(T, scene, auKm, onChange, clock) {
         syncCME(ms);
       } else {
         group.quaternion.setFromUnitVectors(anchor.set(0,1,0),north);
+        if (mode === 'parker' && ms !== parkerTime) {
+          parkerTime = ms;
+          drawParker();
+        }
       }
     }
   };

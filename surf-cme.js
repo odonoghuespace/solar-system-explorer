@@ -20,6 +20,7 @@ export async function openCME(domain) {
   const bytesPerFrame = 4*cells + 8*nl;
   const cache = new Map();
   const pending = new Map();
+  const MAX_BLOCKS = 10;
 
   function block(index) {
     if (cache.has(index)) {
@@ -34,7 +35,7 @@ export async function openCME(domain) {
         const decompressor = new DecompressionStream('gzip');
         const bytes = await new Response(blob.stream().pipeThrough(decompressor)).arrayBuffer();
         if (bytes.byteLength !== part.count*bytesPerFrame) throw new Error('Incomplete CME frame block.');
-        if (cache.size >= 5) cache.delete(cache.keys().next().value);
+        if (cache.size >= MAX_BLOCKS) cache.delete(cache.keys().next().value);
         cache.set(index, bytes);
         return bytes;
       }).finally(() => pending.delete(index));
@@ -49,11 +50,11 @@ export async function openCME(domain) {
       const k = Math.floor(index / meta.framesPerFile);
       const bytes = await block(k);
       const offset = (index-meta.chunks[k].start)*bytesPerFrame;
-      // Load the next block near its boundary while forward playback is still
-      // reading cached frames. A failed prefetch is retried on demand.
+      // Warm the neighbouring block when approaching either edge.
       if (k+1 < meta.chunks.length && index % meta.framesPerFile > meta.framesPerFile-7) {
         void block(k+1).catch(() => {});
       }
+      if (k > 0 && index % meta.framesPerFile < 6) void block(k-1).catch(() => {});
       return {
         speed: new Uint16Array(bytes, offset, cells),
         density: new Uint16Array(bytes, offset+2*cells, cells),

@@ -87,6 +87,7 @@
 python tools/export_ephemeris.py --kernels /path/to/naif/kernels --satellites /path/to/satellite/kernels
 python tools/export_surf_cme.py inner outer
 python tools/pack_surf_cme.py
+python tools/estimate_surf_storage.py
 python tools/test_viewer.py http://localhost:8769
 ```
 

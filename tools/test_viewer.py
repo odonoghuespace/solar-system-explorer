@@ -145,10 +145,17 @@ def main():
         wait(page,f"solarQA.state().time>{before}")
         page.keyboard.press("Space")
         wait(page,"!solarQA.state().playing")
+        set_date(page,"2026-12-14")
         page.locator("#wind-mode").select_option("parker")
         wait(page,"solarQA.state().wind==='parker'")
         snapshot = canvas_pixels(page)
+        start = state(page)["parker"]
+        set_date(page,"2026-12-15")
+        slow = state(page)["parker"]
+        assert slow["phase"] != start["phase"]
+        assert abs((slow["travel"]-start["travel"])-400*86400/149597870.7) < 1e-6
         page.locator("#wind-speed").fill("780")
+        assert abs(state(page)["parker"]["travel"]-780*86400/149597870.7) < 1e-6
         page.wait_for_timeout(250)
         assert canvas_pixels(page) != snapshot
         assert page.locator("#wind-mode option").evaluate_all("opts => opts.map(o => o.value)") == ["off", "parker", "cme"]
@@ -166,6 +173,28 @@ def main():
         assert state(page)["time"] == state(page)["cme"]["frameUtc"]
         assert state(page)["cme"]["traceVertices"] > 0
         capture(page,args.out,"cme-outer")
+        held = page.evaluate("""async () => {
+          const original = window.fetch;
+          window.fetch = async (url, ...args) => {
+            if (String(url).includes('outer-13.bin.gz')) await new Promise(r => setTimeout(r, 850));
+            return original(url, ...args);
+          };
+          const slider = document.querySelector('#run-frame');
+          slider.value = 220;
+          slider.dispatchEvent(new Event('input'));
+          const samples = [];
+          for (let i = 0; i < 6; i++) {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            const {visible,frame,traceVertices} = solarQA.state().cme;
+            samples.push(visible && frame === 140 && traceVertices > 0);
+          }
+          window.fetch = original;
+          return samples;
+        }""")
+        assert all(held), held
+        wait(page,"solarQA.state().cme.frame===220")
+        page.locator("#run-frame").fill("140")
+        wait(page,"solarQA.state().cme.frame===140")
         speed_pixels = canvas_pixels(page,95)
         page.locator("#cme-field").select_option("scaled")
         wait(page,"document.querySelector('#legend-unit').textContent.includes('AU')")
@@ -253,7 +282,7 @@ def main():
         capture(mobile,args.out,"mobile-cme")
         assert not failures, failures
         browser.close()
-    print("Desktop/mobile WebGL, ephemerides, both CME domains, and CME camera tracking passed.")
+    print("Desktop/mobile WebGL, ephemerides, Parker flow, and uninterrupted CME scrubbing/tracking passed.")
 
 
 if __name__ == "__main__":

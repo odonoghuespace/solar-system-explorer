@@ -50,7 +50,7 @@
       <label for="wind-mode"><i data-lucide="wind"></i> Solar wind</label>
       <select id="wind-mode" aria-label="Solar wind mode"><option value="off">Off</option><option value="parker">Parker spiral</option><option value="cme">SURF CME</option></select>
       <div id="parker-pane" hidden>
-        <label for="wind-speed">Wind speed <output id="speed-value">400 km/s</output></label>
+        <label for="wind-speed" title="Radial tracer speed. Play or scrub the timeline to see the wind move.">Wind speed <output id="speed-value">400 km/s</output></label>
         <input id="wind-speed" aria-label="Wind speed" type="range" min="200" max="900" value="400" step="10">
       </div>
       <div id="cme-pane" hidden>

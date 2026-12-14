@@ -15,8 +15,9 @@ catalog of planetary satellites.
 - **Overview** exaggerates sizes and spreads out local moon orbits when focused.
   **True scale** uses physical radii and distances. It is normal for unfocused
   moons and planets to be tiny at wide zoom.
-- **Parker spiral** displays a constant radial-wind field guide in the solar
-  equatorial plane.
+- **Parker spiral** shows a rotating guide and radially moving wind tracers in
+  the solar equatorial plane. Play or scrub the timeline; faster wind travels
+  farther in the same simulated time and produces a looser spiral.
 - **SURF CME · 32 AU** models the observed **11 April 2013 CME**. Both playback
   and the main timeline use the same UTC date. The overlay is hidden outside
   the archive. Switch to **2 AU** for a finer run covering the first 12 days.
