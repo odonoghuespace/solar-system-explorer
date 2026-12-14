@@ -63,8 +63,9 @@
             </div>
             <select id="cme-field" aria-label="CME map quantity"><option value="speed">Speed</option><option value="density">Density</option><option value="scaled">Density × r²</option></select>
           </div>
-          <div class="cme-controls-row">
+          <div class="cme-controls-row cme-layers" role="group" aria-label="CME display layers">
             <label id="tracer-control"><input id="cme-tracer" type="checkbox" checked> CME boundary</label>
+            <label id="flow-control" title="Show or hide the speed or density map without changing the simulation"><input id="cme-flow" type="checkbox" checked> Solar wind</label>
             <button id="cme-follow" class="icon" title="Follow or release the CME" aria-label="Follow CME" aria-pressed="false" disabled><i data-lucide="focus"></i></button>
           </div>
         </div>
@@ -74,7 +75,7 @@
           <button id="cme-launch" class="icon" title="Jump to the first observation on 11 April 2013" aria-label="Jump to first CME observation"><i data-lucide="rotate-ccw"></i></button>
         </div>
         <input id="run-frame" aria-label="SURF run time" type="range" min="0" max="1" value="0">
-        <div class="wind-gradient"></div><div class="wind-key"><span id="legend-min">250</span><span id="legend-unit">km/s</span><span id="legend-max">750</span></div>
+        <div id="cme-legend"><div class="wind-gradient"></div><div class="wind-key"><span id="legend-min">250</span><span id="legend-unit">km/s</span><span id="legend-max">750</span></div></div>
         <p id="run-note"></p>
         <a id="archive-source" target="_blank" rel="noopener" hidden>Event source</a>
       </div>

@@ -17,7 +17,7 @@ from numba import njit
 from sunpy.coordinates.sun import carrington_rotation_number
 from surf.surf import ConeCME, SURF, add_cmes_to_input_series
 
-LON = 288
+LON = 432
 MAP_LON = 48
 FRAMES = 24
 STEP = 42
@@ -307,7 +307,7 @@ def run(events, out, through, tail_days):
             state = {"v":np.column_stack([model._final_v_state[j] for j in range(LON)]),
                      "cme_r":rr[live],"cme_v":vv[live]}
             model._set_time_grid(buffertime=0*u.s)
-            file = f"wide-{first//FRAMES:03}.bin.gz"
+            file = f"detail-{first//FRAMES:03}.bin.gz"
             (out/file).write_bytes(gzip.compress(payload,compresslevel=6,mtime=0))
             chunks.append(dict(file=file,start=first,count=count))
             if first//FRAMES%12 == 0 or first+count == total:
@@ -329,13 +329,13 @@ def run(events, out, through, tail_days):
                   densityLogZero=DENSITY_LOG_ZERO,densityLogStep=DENSITY_LOG_STEP,chunks=chunks,
                   tracked=int(np.count_nonzero(reached>=0)),catalogEntries=len(events))
     write_catalog(out,events)
-    write_json(out/"wide.json",report)
+    write_json(out/"detail.json",report)
     print(f"{report['tracked']}/{len(events)} to {RADIAL_LIMIT_AU} AU; model grid {outer:.3f} AU; Neptune max {neptune:.3f} AU",flush=True)
 
 
 def write_catalog(out, events):
     catalog = gzip.compress(json.dumps(events,separators=(",",":")).encode(),compresslevel=6,mtime=0)
-    (out / "wide-events.json.gz").write_bytes(catalog)
+    (out / "detail-events.json.gz").write_bytes(catalog)
 
 
 def repack(out, meta):
@@ -373,10 +373,10 @@ if __name__ == "__main__":
         data = [e for e in json.loads(payload) if model_time(e["first"]) <= args.through]
         catalog.write_bytes(gzip.compress(json.dumps(data,separators=(",",":")).encode(),compresslevel=6,mtime=0))
         run(data,path,args.through,args.tail_days)
-    meta = json.loads((path/"wide.json").read_text())
-    data = json.loads(gzip.decompress((path/"wide-events.json.gz").read_bytes()))
+    meta = json.loads((path/"detail.json").read_text())
+    data = json.loads(gzip.decompress((path/"detail-events.json.gz").read_bytes()))
     fill_subgrid(path,meta,data)
     write_catalog(path,data)
     repack(path,meta)
-    write_json(path/"wide.json",meta)
+    write_json(path/"detail.json",meta)
     print(f"{meta['tracked']}/{len(data)} tracked ({meta.get('subgrid',0)} subgrid)",flush=True)

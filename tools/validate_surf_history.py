@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1] / "data"
 
 def verify_archive():
     root = ROOT / "surf-continuous"
-    prefix = "wide" if (root / "wide.json").exists() else "fine"
+    prefix = "detail"
     m = json.loads((root / f"{prefix}.json").read_text())
     events = json.loads(gzip.decompress((root / f"{prefix}-events.json.gz").read_bytes()))
     assert len(events) == m["catalogEntries"] == m["tracked"]
@@ -22,9 +22,8 @@ def verify_archive():
     total = cursor = 0
     nr, nl = len(m["r"]), len(m["lon"])
     ntl = len(m["trackLon"])
-    assert nl == 48 and ntl == (288 if prefix == "wide" else 192)
-    packed = prefix == "wide"
-    assert m["format"] == ("delta-log-u8-density-tracks-v3" if packed else "delta-log-u8-density-tracks-v2")
+    assert nl == 48 and ntl == 432
+    assert m["format"] == "delta-log-u8-density-tracks-v3"
     max_dist = np.zeros(len(events))
     visible = np.zeros(len(events),dtype=int)
     max_simultaneous = 0
@@ -43,24 +42,18 @@ def verify_archive():
         data_start = 2*stride
         tracks = np.frombuffer(decoded[data_start:],"<u2")
         p = 0
-        if packed:
-            sizes = tracks[:part["count"]]
-            n = int(sizes.sum())
-            raw = np.frombuffer(decoded[data_start+2*len(sizes):],np.uint8)
-            rows_all = np.ascontiguousarray(raw.reshape(8,n).T).view("<u2").reshape(-1,4)
-            last = np.zeros((len(events),ntl,2),dtype=np.uint16)
+        sizes = tracks[:part["count"]]
+        n = int(sizes.sum())
+        raw = np.frombuffer(decoded[data_start+2*len(sizes):],np.uint8)
+        rows_all = np.ascontiguousarray(raw.reshape(8,n).T).view("<u2").reshape(-1,4)
+        last = np.zeros((len(events),ntl,2),dtype=np.uint16)
         for i in range(part["count"]):
-            if packed:
-                n = int(sizes[i])
-                rows = rows_all[p:p+n].copy()
-                ids, rays = rows[:,:2].T
-                rows[:,2:] += last[ids,rays]
-                last[ids,rays] = rows[:,2:]
-                p += n
-            else:
-                n = int(tracks[p])
-                rows = tracks[p+1:p+1+n*4].reshape(-1,4)
-                p += 1+n*4
+            n = int(sizes[i])
+            rows = rows_all[p:p+n].copy()
+            ids, rays = rows[:,:2].T
+            rows[:,2:] += last[ids,rays]
+            last[ids,rays] = rows[:,2:]
+            p += n
             ids, rays, front, rear = rows.T
             assert np.all(ids < len(events)) and np.all(rays < len(m["trackLon"]))
             assert np.all((front >= rear) | (rear == 65535))
@@ -68,7 +61,7 @@ def verify_archive():
             ids = np.unique(ids)
             visible[ids] += 1
             max_simultaneous = max(max_simultaneous,len(ids))
-        assert p == (len(rows_all) if packed else len(tracks))
+        assert p == len(rows_all)
         cursor += part["count"]
         total += len(data)
     assert cursor == m["count"]

@@ -231,6 +231,10 @@ def main():
         wait(page,"solarQA.state().cme.traceVertices===0")
         page.get_by_role("checkbox",name="CME boundary").check()
         wait(page,"solarQA.state().cme.traceVertices>0")
+        wind_map = page.get_by_role("checkbox",name="Solar wind",exact=True)
+        wind_map.uncheck()
+        wait(page,"solarQA.state().cme.visible && !solarQA.state().cme.flowVisible && solarQA.state().cme.traceVertices>0")
+        assert page.locator("#cme-legend").is_hidden()
         assert page.locator("#cme-marker").count() == 0
         x, y = page.evaluate("solarQA.cmeScreen()")
         page.mouse.click(x,y)
@@ -241,12 +245,15 @@ def main():
         wait(page,"solarQA.state().cme.frame===146 && solarQA.state().target[0]===solarQA.state().cme.centre?.[0]")
         follow_after = state(page)
         assert follow_before["target"] != follow_after["target"]
+        assert not follow_after["cme"]["flowVisible"]
         for before, after in zip(follow_before["camera"],follow_after["camera"]):
             assert isinstance(after, (int,float))
         for i in range(3):
             assert abs((follow_before["camera"][i]-follow_before["target"][i]) -
                        (follow_after["camera"][i]-follow_after["target"][i])) < 1e-6
         capture(page,args.out,"cme-follow")
+        wind_map.check()
+        wait(page,"solarQA.state().cme.flowVisible")
         page.locator("#cme-inner").click()
         wait(page,"solarQA.state().cme.domain==='inner' && !solarQA.state().cme.visible && "
              "document.querySelector('#run-note').textContent.includes('Outside this run')")
@@ -285,6 +292,7 @@ def main():
         assert state(page)["time"] == stopped
         archive.select_option("history")
         wait(page,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
+        assert state(page)["cme"]["rays"] == 432
         page.get_by_role("button",name="Jump to start of archive").click()
         wait(page,"new Date(solarQA.state().time).getUTCFullYear()===2000")
         assert datetime.fromtimestamp(state(page)["time"]/1000, timezone.utc).year == 2000
@@ -309,12 +317,17 @@ def main():
         field.select_option("scaled")
         wait(page,"document.querySelector('#legend-unit').textContent.includes('AU')")
         capture(page,args.out,"cme-continuous-density")
+        wind_map.uncheck()
+        wait(page,"!solarQA.state().cme.flowVisible && solarQA.state().cme.traceVertices>0")
         page.get_by_role("button",name="Follow CME",exact=True).click()
         wait(page,"solarQA.state().selected==='cme' && solarQA.state().cme.tracked!==null")
         tracked = state(page)["cme"]["tracked"]
         set_date(page,"2024-05-12")
         wait(page,"Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<172800000")
         assert state(page)["cme"]["tracked"] == tracked
+        assert not state(page)["cme"]["flowVisible"]
+        wind_map.check()
+        wait(page,"solarQA.state().cme.flowVisible")
         page.locator("#system").click()
         set_date(page,"2026-12-31","23:00")
         wait(page,"solarQA.state().cme.tracks>0 && Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<172800000")
@@ -358,6 +371,10 @@ def main():
         wait(mobile,"document.querySelector('#legend-unit').textContent.includes('AU')")
         canvas_pixels(mobile,95)
         capture(mobile,args.out,"mobile-cme-archive")
+        mobile.get_by_role("checkbox",name="Solar wind",exact=True).uncheck()
+        wait(mobile,"!solarQA.state().cme.flowVisible && solarQA.state().cme.traceVertices>0")
+        assert mobile.evaluate("document.documentElement.scrollWidth === innerWidth")
+        capture(mobile,args.out,"mobile-cme-outlines")
         assert not failures, failures
         browser.close()
     print("Desktop/mobile WebGL, ephemerides, Parker flow, and uninterrupted CME scrubbing/tracking passed.")

@@ -126,9 +126,22 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     for (const [id, value] of [['legend-min',min],['legend-unit',unit],['legend-max',max]]) $(id).textContent=value;
   }
 
+  function cmeReady() { return mode === 'cme' && cmeFrame >= 0; }
+
+  function updateCmeLayers() {
+    const ready = cmeReady(), flow = $('cme-flow').checked;
+    const surface = cmeMeshes.get(domain);
+    if (surface) surface.visible = ready && flow;
+    outline.visible = ready && $('cme-tracer').checked &&
+      Number.isFinite(outline.geometry.drawRange.count) && outline.geometry.drawRange.count > 0;
+    $('cme-legend').dataset.muted = String(!flow);
+    $('cme-field').disabled = !flow;
+  }
+
   function showCME(run, frame, k, next=frame, fraction=0) {
     const {meta:m} = run;
     const field = $('cme-field').value, range = run.history && field === 'speed' ? archiveSpeed : metric[field];
+    const showFlow = $('cme-flow').checked;
     writeLegend(range.labels);
     const surface = cmeMeshes.get(m.domain);
     const c = surface.geometry.getAttribute('color');
@@ -154,30 +167,37 @@ export function makeWind(T, scene, auKm, onChange, clock) {
         tracks.push({id,event,a,b,trace,region:tracerTarget(trace.tracer,tm),lines:tracerSegments(trace.tracer,tm,true)});
       }
     }
-    for (let j = 0; j <= nj; j++) {
+    const ratio = run.history ? m.trackLon.length/nj : 1;
+    const shifts = new Float32Array(ni);
+    for (let j = 0; showFlow && j <= nj; j++) {
       const col = j%nj;
-      const motions = run.history && fraction > 0 ? tracks.flatMap(({a,b}) => {
-        const ratio = m.trackLon.length/nj;
-        let moving = null;
-        for (let d = 0; a.tracer && b.tracer && d < ratio; d++) {
-          const ray = radialMotion(a,b,m.r,col*ratio+d);
-          if (ray && (!moving || ray.frontA > moving.frontA)) moving = ray;
+      shifts.fill(0);
+      if (run.history && fraction > 0) {
+        for (const {a,b} of tracks) {
+          if (!a.tracer || !b.tracer) continue;
+          let moving = null;
+          for (let d = 0; d < ratio; d++) {
+            const ray = radialMotion(a,b,m.r,col*ratio+d);
+            if (ray && (!moving || ray.frontA > moving.frontA)) moving = ray;
+          }
+          if (!moving) continue;
+          const dr = moving.frontB-moving.frontA, front = moving.frontA+dr*fraction;
+          const width = Math.max(.5,2*dr);
+          const first = Math.max(0,Math.ceil((front-width-m.r[0])/step));
+          const last = Math.min(ni-1,Math.floor((front+width-m.r[0])/step));
+          for (let i = first; i <= last; i++) {
+            shifts[i] = Math.max(shifts[i],dr/step*(1-Math.abs(m.r[i]-front)/width));
+          }
         }
-        return moving ? [moving] : [];
-      }) : [];
+      }
       for (let i = 0; i < ni; i++) {
         const r = m.r[i];
         const compensation = field === 'scaled' ? 2*Math.log10(r) : 0;
         const offset = i*nj+col;
         let sample = a[offset];
         if (fraction > 0) {
-          if (motions.length) {
-            let shift = 0;
-            for (const motion of motions) {
-              const dr = motion.frontB-motion.frontA;
-              const front = motion.frontA+dr*fraction;
-              shift = Math.max(shift,dr/step*Math.max(0,1-Math.abs(r-front)/Math.max(.5,2*dr)));
-            }
+          const shift = shifts[i];
+          if (shift > 0) {
             sample = (1-fraction)*interpolate(a,i-shift*fraction,col) + fraction*interpolate(b,i+shift*(1-fraction),col);
           } else sample += (b[offset]-sample)*fraction;
         }
@@ -187,8 +207,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
         c.setXYZ(i*(nj+1)+j,v.r,v.g,v.b);
       }
     }
-    c.needsUpdate = true;
-    surface.visible = true;
+    if (showFlow) c.needsUpdate = true;
     activeTracks = tracks;
     preferredTrack = tracks.filter(t => t.region).reduce((best,t) =>
       !best || Date.parse(t.event.injection) > Date.parse(best.event.injection) ? t : best,null);
@@ -208,10 +227,10 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     outlineBuffer.array.set(positions);
     outlineBuffer.needsUpdate = true;
     outline.geometry.setDrawRange(0,positions.length/3);
-    outline.visible = $('cme-tracer').checked && positions.length > 0;
     plasma = run.history ? null : tracerTarget(frame.tracer,m);
     cmeFrame = k;
     cmeDay = run.history ? (run.times[k]-run.first)/(DAY*1000) : m.days[k];
+    updateCmeLayers();
   }
 
   function currentCME() { return cmeCache.get(domain); }
@@ -223,7 +242,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   }
 
   function visiblePlasma() {
-    if (mode !== 'cme' || !cmeMeshes.get(domain)?.visible) return null;
+    if (!cmeReady()) return null;
     if (domain !== 'history') return plasma;
     return (pickedTrack === null ? preferredTrack : activeTracks.find(t => t.id === pickedTrack))?.region ?? null;
   }
@@ -413,9 +432,20 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     if (run?.history && samplePair) paintHistory(run,clock.now());
     else if (k >= 0) void drawCME(k);
   };
-  $('cme-tracer').onchange = () => {
-    outline.visible = mode === 'cme' && cmeMeshes.get(domain)?.visible && $('cme-tracer').checked &&
-      Number.isFinite(outline.geometry.drawRange.count) && outline.geometry.drawRange.count > 0;
+  $('cme-tracer').onchange = updateCmeLayers;
+  $('cme-flow').onchange = () => {
+    if ($('cme-flow').checked && cmeReady()) {
+      // Repaint before exposing the map, since it wasn't updated while hidden.
+      paintedFraction = NaN;
+      const run = currentCME();
+      if (run?.history && samplePair) paintHistory(run,clock.now());
+      else {
+        const k = indexAt(run,clock.now());
+        if (k >= 0) void drawCME(k);
+        $('cme-legend').dataset.muted = 'false';
+        $('cme-field').disabled = false;
+      }
+    } else updateCmeLayers();
   };
   $('wind-mode').onchange = async e => {
     if (mode === 'cme') clock.pause();
@@ -453,7 +483,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       return active ? out.fromArray(active.point).applyQuaternion(group.quaternion) : null;
     },
     hit(ray) {
-      if (mode !== 'cme' || !cmeMeshes.get(domain)?.visible) return null;
+      if (!cmeReady() || (!outline.visible && !$('cme-flow').checked)) return null;
       plane.set(hitPoint.set(0,1,0).applyQuaternion(group.quaternion),0);
       if (!ray.intersectPlane(plane,hitPoint)) return null;
       const distance = ray.origin.distanceTo(hitPoint);
@@ -471,7 +501,8 @@ export function makeWind(T, scene, auKm, onChange, clock) {
         first:currentCME()?.first ?? null, last:currentCME()?.last ?? null,
         fraction:Number.isFinite(paintedFraction) ? paintedFraction : null,
         tracks:activeTracks.length, tracked:pickedTrack, targetAU:currentCME()?.meta.targetAU ?? null,
-        visible:mode === 'cme' && !!cmeMeshes.get(domain)?.visible,
+        visible:cmeReady(), flowVisible:mode === 'cme' && !!cmeMeshes.get(domain)?.visible,
+        rays:currentCME()?.meta.trackLon?.length ?? null,
         traceVertices:outline.visible ? outline.geometry.drawRange.count : 0 };
     },
     setPlaying: setModelPlaying,

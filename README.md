@@ -31,8 +31,9 @@ catalog of planetary satellites.
   least 1.1 times Neptune's heliocentric distance throughout this span. The
   2027 propagation tail lets the last recorded launches reach that distance.
   All represented CME tracks can overlap; click one to follow that event.
-  The outlines use 288 longitude rays (1.25 degrees apart); the speed and
-  density maps use 48. Use **Density × r²** to see distant compressions.
+  The outlines use 432 longitude rays (0.83 degrees apart); the speed and
+  density maps use 48. Turn off **Solar wind** to see the CME boundaries on
+  their own. Use **Density × r²** to see distant compressions.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded
 on demand in five-year packs. Serve the checkout with:

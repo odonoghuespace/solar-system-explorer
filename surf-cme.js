@@ -12,8 +12,8 @@ export async function openCME(domain) {
     return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip')));
   }
   const [meta,events] = await Promise.all([
-    get(`${prefix}${history ? 'wide' : `surf-cme-20130411-${domain}`}.json`,'json'),
-    history ? inflate('wide-events.json.gz').then(r => r.json()) : null,
+    get(`${prefix}${history ? 'detail' : `surf-cme-20130411-${domain}`}.json`,'json'),
+    history ? inflate('detail-events.json.gz').then(r => r.json()) : null,
   ]);
   if (history) {
     if (meta.format !== 'delta-log-u8-density-tracks-v3') throw new Error('Unknown archive data format.');
