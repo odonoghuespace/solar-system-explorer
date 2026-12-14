@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore the planets, moons and solar wind in an interactive, ephemeris-based 3D solar system.">
+  <title>Solar System Explorer</title>
+  <link rel="icon" href="./assets/maps/earth.jpg">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./vendor/lucide.min.js" defer></script>
+  <script type="module" src="./viewer.js"></script>
+</head>
+<body>
+  <main id="workspace">
+    <div id="scene" aria-label="Interactive solar system" tabindex="0">
+      <div id="labels"></div>
+    </div>
+    <header class="mast">
+      <div class="brand"><i data-lucide="orbit"></i><h1>Solar System Explorer</h1></div>
+      <button id="about" class="icon" title="Sources and keyboard controls" aria-label="Sources and keyboard controls"><i data-lucide="info"></i></button>
+    </header>
+    <aside id="catalog" aria-label="Object navigator">
+      <div class="catalog-top">
+        <button id="system" class="line-button"><i data-lucide="orbit"></i> Solar system</button>
+        <button id="fold" class="icon" title="Collapse objects" aria-label="Collapse objects" aria-expanded="true" aria-controls="objects"><i data-lucide="panel-left-close"></i></button>
+      </div>
+      <div id="objects">
+        <label class="search"><i data-lucide="search"></i><input id="search" type="search" placeholder="Find an object" aria-label="Find an object"></label>
+        <nav id="body-list" aria-label="Planets and moons"></nav>
+      </div>
+    </aside>
+    <div id="scene-controls">
+      <div class="segments" role="group" aria-label="Body scale">
+        <button data-scale="overview" aria-pressed="true" title="Enlarged bodies and wider moon spacing">Overview</button>
+        <button data-scale="true" aria-pressed="false" title="Physical body sizes and orbit distances">True scale</button>
+      </div>
+      <div class="view-buttons">
+        <button id="orbits" class="icon" aria-label="Orbit lines" aria-pressed="true" title="Orbit lines"><i data-lucide="orbit"></i></button>
+        <button id="axes" class="icon" aria-label="Rotation axes" aria-pressed="false" title="Rotation axes: north in cyan"><i data-lucide="axis-3d"></i></button>
+        <button id="recenter" class="icon" aria-label="Recenter camera" title="Recenter camera"><i data-lucide="focus"></i></button>
+        <button id="frame-moons" class="icon" aria-label="Frame moon system" title="Frame moon system" disabled><i data-lucide="scan"></i></button>
+        <button id="top" class="icon" aria-label="View from above" title="View from above the ecliptic"><i data-lucide="compass"></i></button>
+      </div>
+    </div>
+    <section id="inspector" aria-label="Selected object">
+      <p id="kind">JPL EPHEMERIDES</p><h2 id="object-name">Solar system</h2>
+      <dl id="facts"></dl><p id="object-source"></p>
+    </section>
+    <section id="wind" aria-label="Solar wind settings">
+      <label for="wind-mode"><i data-lucide="wind"></i> Solar wind</label>
+      <select id="wind-mode" aria-label="Solar wind mode"><option value="off">Off</option><option value="parker">Parker spiral</option><option value="surf">SURF example</option></select>
+      <div id="parker-pane" hidden>
+        <label for="wind-speed">Wind speed <output id="speed-value">400 km/s</output></label>
+        <input id="wind-speed" aria-label="Wind speed" type="range" min="200" max="900" value="400" step="10">
+      </div>
+      <div id="surf-pane" hidden>
+        <label for="run-frame">Run time <output id="run-value"></output></label>
+        <input id="run-frame" aria-label="SURF run time" type="range" min="0" max="1" value="0">
+        <div class="wind-gradient"></div><div class="wind-key"><span>250</span><span>km/s</span><span>750</span></div>
+        <p id="run-note"></p>
+      </div>
+    </section>
+    <section id="timeline" aria-label="Simulation timeline">
+      <div class="time-row">
+        <div class="transport">
+          <button id="previous" class="icon" aria-label="Previous time step" title="Previous time step"><i data-lucide="skip-back"></i></button>
+          <button id="play" class="icon play" aria-label="Play" aria-pressed="false" title="Play or pause"><i data-lucide="play"></i></button>
+          <button id="next" class="icon" aria-label="Next time step" title="Next time step"><i data-lucide="skip-forward"></i></button>
+          <select id="rate" aria-label="Simulation speed" title="Simulated time per second">
+            <option value="0.0416666667">1 hr/s</option><option value="1">1 day/s</option><option value="7">7 days/s</option><option value="30" selected>30 days/s</option><option value="365.25">1 year/s</option>
+          </select>
+        </div>
+        <output id="date-label" aria-live="off"></output>
+        <div class="date-fields"><input id="day" type="date" min="1900-01-01" max="2100-12-31" aria-label="Jump to date"><input id="time" type="time" aria-label="UTC time"><button id="today" class="icon" aria-label="Now" title="Now"><i data-lucide="calendar-clock"></i></button></div>
+      </div>
+      <input id="scrub" type="range" min="0" max="1" step="1" aria-label="Scrub date">
+      <div class="ticks"><span>1900</span><span>1950</span><span>2000</span><span>2050</span><span>2100</span></div>
+    </section>
+    <div id="notice" role="status">Loading ephemerides...</div>
+  </main>
+  <dialog id="information">
+    <form method="dialog"><button class="icon close" value="close" aria-label="Close" title="Close"><i data-lucide="x"></i></button></form>
+    <h2>Sources &amp; controls</h2>
+    <dl class="keys">
+      <dt>Drag / pinch</dt><dd>Orbit / zoom. Right drag pans.</dd>
+      <dt>Arrow keys</dt><dd>Orbit around the current target. Shift + arrows pans.</dd>
+      <dt>+ / −</dt><dd>Zoom in / out.</dd>
+      <dt>Space</dt><dd>Play or pause. Brackets step time. Home recenters.</dd>
+    </dl>
+    <p>Geometric positions are sourced from <a href="https://ssd.jpl.nasa.gov/sats/ephem/files.html">JPL SPICE ephemerides</a>. Spin and pole orientation use <a href="https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00011.tpc">NAIF PCK00011</a>. Gas-giant longitude is a reference rotation, not a forecast of cloud features.</p>
+    <p>Overview exaggerates sizes and local moon separations. True scale preserves distances and radii. Orbit lines trace a sampled orbit around the parent rather than fixed ellipses. The small outer-planet center corrections load with the corresponding moon system.</p>
+    <p>The Parker spiral is an analytic, constant-speed magnetic field guide. <a href="https://github.com/University-of-Reading-Space-Science/SURF">SURF</a> is a separate equatorial model example; it is not tied to the selected date or a forecast.</p>
+    <p>Maps: <a href="https://www.solarsystemscope.com/textures/">Solar System Scope (CC BY 4.0)</a>, NASA/JPL/USGS and mission teams. The <a href="./SOURCES.md">source notes</a> list individual maps and numerical checks.</p>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,180 @@
+"""Playwright checks against a local or deployed Solar System Explorer."""
+
+import argparse
+from datetime import datetime, timezone
+import io
+from pathlib import Path
+from urllib.parse import urljoin
+
+from PIL import Image, ImageStat
+from playwright.sync_api import sync_playwright
+
+
+def state(page):
+    return page.evaluate("solarQA.state()")
+
+
+def wait(page, expression):
+    page.wait_for_function(expression, timeout=25000)
+
+
+def body(s, id):
+    return next(x for x in s["bodies"] if x["id"] == id)
+
+
+def target(page, id):
+    page.locator(f'#body-list [data-body="{id}"]').click()
+    wait(page, f"solarQA.state().selected === {id} && " +
+         f"solarQA.state().bodies.find(b => b.id === {id}).visible")
+
+
+def canvas_pixels(page, minimum_colors=40):
+    # Directly read the preserved QA framebuffer, not the HTML overlays.
+    values = page.evaluate("""() => {
+      const canvas = document.querySelector('#scene canvas');
+      const sample = document.createElement('canvas');
+      sample.width=120; sample.height=90;
+      const cx=sample.getContext('2d');
+      cx.drawImage(canvas,0,0,120,90);
+      return [...cx.getImageData(0,0,120,90).data];
+    }""")
+    colors = set(zip(values[0::4], values[1::4], values[2::4]))
+    assert len(colors) >= minimum_colors, f"Blank or low-detail canvas: {len(colors)} RGB values"
+    return bytes(values)
+
+
+def capture(page, out, name):
+    buffer = page.screenshot(path=str(out / (name+".png")))
+    picture = Image.open(io.BytesIO(buffer))
+    dev = ImageStat.Stat(picture.convert("RGB")).stddev
+    assert max(dev) > 8, (name, dev)
+
+
+def set_date(page, date, hour="12:00"):
+    page.locator("#day").fill(date)
+    page.locator("#time").fill(hour)
+    page.locator("#time").dispatch_event("change")
+    page.locator("#scene").focus()
+    ms = int(datetime.fromisoformat(f"{date}T{hour}").replace(tzinfo=timezone.utc).timestamp()*1000)
+    wait(page, f"solarQA.state().renderedTime === {ms}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("url")
+    parser.add_argument("--browser")
+    parser.add_argument("--out", type=Path, default=Path("test-results"))
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    url = args.url.rstrip("/") + "/"
+    failures = []
+    with sync_playwright() as play:
+        browser = play.chromium.launch(executable_path=args.browser or None,
+            args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        for p in [page]:
+            p.on("pageerror", lambda error: failures.append(str(error)))
+            p.on("response", lambda r: failures.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+            p.on("console", lambda msg: failures.append(msg.text) if msg.type == "error" else None)
+        page.goto(urljoin(url, "?qa&date=2026-12-14T12:00:00Z"), wait_until="domcontentloaded")
+        wait(page, "window.solarQA && solarQA.state().renderer.calls >= 20")
+        wait(page, "solarQA.state().bodies.filter(b => b.visible).every(b => b.texture)")
+        s = state(page)
+        assert s["count"] == 30 and s["overview"]
+        assert sum(b["line"] for b in s["bodies"]) == 8
+        canvas_pixels(page)
+        capture(page, args.out, "overview")
+        target(page, 699)
+        wait(page, "solarQA.state().bodies.find(b => b.id===606).texture")
+        base = state(page)
+        assert body(base,606)["line"] and body(base,602)["visible"]
+        assert max(abs(a-b) for a,b in zip(base["controlsTarget"],base["target"])) < 1e-12
+        canvas_pixels(page,120)
+        capture(page,args.out,"saturn")
+        page.get_by_role("button", name="Frame moon system").click()
+        wide = state(page)
+        radius = lambda s: sum((a-b)**2 for a,b in zip(s["camera"],s["target"]))**.5
+        assert radius(wide)>radius(base)
+        page.get_by_role("button", name="True scale").click()
+        wait(page, "!solarQA.state().overview && solarQA.state().bodies.find(b => b.id === 699).radius < 0.0005")
+        true = state(page)
+        assert abs(body(true,699)["radius"]-60268/149597870.7)<1e-12
+        assert radius(true)<radius(wide)
+        page.get_by_role("button", name="Rotation axes").click()
+        page.get_by_role("button", name="Orbit lines").click()
+        wait(page, "solarQA.state().axesOn && !solarQA.state().orbitsOn && !solarQA.state().bodies.some(b=>b.line)")
+        assert not any(b["line"] for b in state(page)["bodies"])
+        page.get_by_role("button", name="Orbit lines").click()
+        page.locator("#scene").focus()
+        start = state(page)
+        page.keyboard.press("ArrowRight")
+        assert state(page)["camera"] != start["camera"]
+        camera_offset = lambda s: [a-b for a,b in zip(s["camera"],s["target"])]
+        offset = camera_offset(state(page))
+        set_date(page, "1900-01-01")
+        wait(page, "solarQA.state().bodies.find(b => b.id===606).visible")
+        phase = body(state(page),699)["tilt"]
+        set_date(page, "2100-12-31")
+        wait(page, "solarQA.state().bodies.find(b => b.id===606).visible")
+        last = state(page)
+        assert body(last,699)["tilt"]!=phase
+        assert max(abs(a-b) for a,b in zip(camera_offset(last),offset))<1e-9
+        page.locator("#search").fill("Phobos")
+        target(page, 401)
+        wait(page, "solarQA.state().bodies.find(b => b.id===401).texture")
+        assert body(state(page),402)["visible"]
+        canvas_pixels(page,70)
+        capture(page,args.out,"phobos")
+        page.locator("#search").fill("Deimos")
+        target(page,402)
+        assert body(state(page),402)["line"]
+        page.locator("#search").fill("Europa")
+        target(page,502)
+        wait(page, "solarQA.state().bodies.find(b => b.id===504).visible")
+        assert all(body(state(page),id)["visible"] for id in (501,502,503,504))
+        page.locator("#search").fill("")
+        page.locator("#system").click()
+        set_date(page,"2026-12-14")
+        page.locator("#rate").select_option("1")
+        page.locator("#scene").focus()
+        page.keyboard.press("Space")
+        wait(page,"solarQA.state().playing")
+        before = state(page)["time"]
+        wait(page,f"solarQA.state().time>{before}")
+        page.keyboard.press("Space")
+        wait(page,"!solarQA.state().playing")
+        page.locator("#wind-mode").select_option("parker")
+        wait(page,"solarQA.state().wind==='parker'")
+        snapshot = canvas_pixels(page)
+        page.locator("#wind-speed").fill("780")
+        page.wait_for_timeout(250)
+        assert canvas_pixels(page) != snapshot
+        page.locator("#wind-mode").select_option("surf")
+        wait(page,"solarQA.state().surf && solarQA.state().wind==='surf'")
+        page.wait_for_timeout(250)
+        old = canvas_pixels(page,90)
+        page.locator("#run-frame").fill("64")
+        page.wait_for_timeout(250)
+        assert canvas_pixels(page,90) != old
+        capture(page,args.out,"surf")
+        mobile = browser.new_page(viewport={"width":390,"height":844}, has_touch=True, is_mobile=True, device_scale_factor=1)
+        mobile.on("pageerror", lambda error: failures.append(str(error)))
+        mobile.on("response", lambda r: failures.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+        mobile.goto(urljoin(url, "?qa&body=Earth&date=2000-01-01T12:00:00Z"))
+        wait(mobile,"window.solarQA && solarQA.state().bodies.find(b=>b.id===399).texture")
+        assert mobile.locator("#objects").is_hidden()
+        assert mobile.evaluate("document.documentElement.scrollWidth === innerWidth")
+        canvas_pixels(mobile,90)
+        capture(mobile,args.out,"mobile-earth")
+        mobile.get_by_role("button", name="Expand objects").click()
+        mobile.locator("#search").fill("Triton")
+        target(mobile,801)
+        wait(mobile,"solarQA.state().bodies.find(b=>b.id===801).texture")
+        assert mobile.locator("#scrub").is_visible()
+        assert not failures, failures
+        browser.close()
+    print("Desktop/mobile WebGL pixels, textures, ephemeris endpoints, controls and SURF passed.")
+
+
+if __name__ == "__main__":
+    main()
