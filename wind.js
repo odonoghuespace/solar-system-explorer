@@ -43,6 +43,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   outline.visible = false;
   outline.frustumCulled = false;
   outline.renderOrder = 1;
+  let outlineBuffer = new T.BufferAttribute(new Float32Array(0),3);
   group.add(outline);
   const colors = ['#19375a','#238c9a','#85c085','#f5c36b'].map(x => new T.Color(x));
   const archiveSpeed = {min:250,max:1400,labels:['250','km/s','1,400']};
@@ -127,7 +128,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
 
   function showCME(run, frame, k, next=frame, fraction=0) {
     const {meta:m} = run;
-    const field = $('cme-field').value, range = run.history ? archiveSpeed : metric[field];
+    const field = $('cme-field').value, range = run.history && field === 'speed' ? archiveSpeed : metric[field];
     writeLegend(range.labels);
     const surface = cmeMeshes.get(m.domain);
     const c = surface.geometry.getAttribute('color');
@@ -149,14 +150,19 @@ export function makeWind(T, scene, auKm, onChange, clock) {
         const trace = !a.tracer ? (fraction >= .5 ? b : null) : !b.tracer ? (fraction < .5 ? a : null)
           : interpolateTracers(a,b,fraction);
         if (!trace) continue;
-        const tm = {...m,cme:event};
+        const tm = {...m,lon:m.trackLon,cme:event};
         tracks.push({id,event,a,b,trace,region:tracerTarget(trace.tracer,tm),lines:tracerSegments(trace.tracer,tm,true)});
       }
     }
     for (let j = 0; j <= nj; j++) {
       const col = j%nj;
       const motions = run.history && fraction > 0 ? tracks.flatMap(({a,b}) => {
-        const moving = a.tracer && b.tracer && radialMotion(a,b,m.r,col);
+        const ratio = m.trackLon.length/nj;
+        let moving = null;
+        for (let d = 0; a.tracer && b.tracer && d < ratio; d++) {
+          const ray = radialMotion(a,b,m.r,col*ratio+d);
+          if (ray && (!moving || ray.frontA > moving.frontA)) moving = ray;
+        }
         return moving ? [moving] : [];
       }) : [];
       for (let i = 0; i < ni; i++) {
@@ -192,9 +198,16 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       let offset = 0;
       for (const t of tracks) {positions.set(t.lines,offset); offset += t.lines.length;}
     }
-    outline.geometry.dispose();
-    outline.geometry = new T.BufferGeometry();
-    outline.geometry.setAttribute('position',new T.BufferAttribute(positions,3));
+    if (positions.length > outlineBuffer.array.length) {
+      outline.geometry.dispose();
+      outline.geometry = new T.BufferGeometry();
+      outlineBuffer = new T.BufferAttribute(new Float32Array(Math.max(positions.length,outlineBuffer.array.length*2)),3);
+      outlineBuffer.setUsage(T.DynamicDrawUsage);
+      outline.geometry.setAttribute('position',outlineBuffer);
+    }
+    outlineBuffer.array.set(positions);
+    outlineBuffer.needsUpdate = true;
+    outline.geometry.setDrawRange(0,positions.length/3);
     outline.visible = $('cme-tracer').checked && positions.length > 0;
     plasma = run.history ? null : tracerTarget(frame.tracer,m);
     cmeFrame = k;
@@ -330,8 +343,8 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     $('cme-outer').setAttribute('aria-pressed',String(domain!=='inner'));
     const historical = next === 'history';
     $('cme-inner').disabled = historical;
-    for (const option of $('cme-field').options) option.disabled = historical && option.value !== 'speed';
-    if (historical) $('cme-field').value = 'speed';
+    $('cme-field').options[1].textContent = historical ? 'Density (model)' : 'Density';
+    fieldInfo();
     $('cme-outer').textContent = historical ? '33.5 AU' : '32 AU';
     $('cme-outer').title = historical ? 'At least 1.1 times Neptune’s orbital distance' : 'Full 32 AU domain';
     $('cme-launch').title = historical ? 'Jump to 1 January 2000' : 'Jump to the first observation on 11 April 2013';
@@ -387,7 +400,14 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     clock.pause();
     clock.seek(run.first);
   };
+  function fieldInfo() {
+    const history = domain === 'history';
+    $('cme-field').title = history && $('cme-field').value !== 'speed'
+      ? 'Proton density transported in the HUXt wind. Not a pressure-coupled or measured density.' : 'Map quantity';
+    $('legend-unit').title = $('cme-field').title;
+  }
   $('cme-field').onchange = () => {
+    fieldInfo();
     const run = currentCME();
     const k = run ? frameAtUtc(run.times,clock.now()) : -1;
     if (run?.history && samplePair) paintHistory(run,clock.now());
@@ -395,7 +415,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   };
   $('cme-tracer').onchange = () => {
     outline.visible = mode === 'cme' && cmeMeshes.get(domain)?.visible && $('cme-tracer').checked &&
-      (outline.geometry.getAttribute('position')?.count ?? 0) > 0;
+      Number.isFinite(outline.geometry.drawRange.count) && outline.geometry.drawRange.count > 0;
   };
   $('wind-mode').onchange = async e => {
     if (mode === 'cme') clock.pause();
@@ -452,7 +472,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
         fraction:Number.isFinite(paintedFraction) ? paintedFraction : null,
         tracks:activeTracks.length, tracked:pickedTrack, targetAU:currentCME()?.meta.targetAU ?? null,
         visible:mode === 'cme' && !!cmeMeshes.get(domain)?.visible,
-        traceVertices:outline.visible ? outline.geometry.getAttribute('position').count : 0 };
+        traceVertices:outline.visible ? outline.geometry.drawRange.count : 0 };
     },
     setPlaying: setModelPlaying,
     get playbackRange() {

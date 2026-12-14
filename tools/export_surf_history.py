@@ -13,14 +13,18 @@ os.environ.setdefault("SUNPY_CONFIGDIR", str(ROOT / ".cache" / "sunpy"))
 import astropy.units as u
 from astropy.time import Time
 import numpy as np
+from numba import njit
 from sunpy.coordinates.sun import carrington_rotation_number
 from surf.surf import ConeCME, SURF, add_cmes_to_input_series
 
-LON = 48
+LON = 192
+MAP_LON = 48
 FRAMES = 24
 STEP = 42
 SPEED_LOG_ZERO = 1
 SPEED_LOG_STEP = .012
+DENSITY_LOG_ZERO = -5
+DENSITY_LOG_STEP = .035
 TRACK_STEP_AU = .001
 START = datetime(2000, 1, 1, tzinfo=timezone.utc)
 LAUNCH_END = datetime(2027, 1, 1, tzinfo=timezone.utc)
@@ -36,11 +40,51 @@ def write_json(path, data):
     path.write_text(json.dumps(data, separators=(",", ":"))+"\n", encoding="ascii")
 
 
-def encode(values):
-    raw = np.rint((np.log10(values)-SPEED_LOG_ZERO)/SPEED_LOG_STEP)
+def encode(values, zero, step):
+    raw = np.rint((np.log10(values)-zero)/step)
     assert raw.min() >= 0 and raw.max() <= 255, (raw.min(),raw.max())
     rows = raw.astype(np.uint8)
     return np.diff(rows,axis=1,prepend=np.zeros_like(rows[:,:1])).tobytes()
+
+
+@njit(cache=True)
+def transport_density(initial, speed, substeps, cfl, inner_flux):
+    """Conservative upwind update of q=n*(r/AU)^2 on each radial ray."""
+    nt,nr,nl = speed.shape
+    q = initial.copy()
+    result = np.empty_like(speed)
+    # Positive wind flows outwards. A single face flux is shared by adjacent
+    # cells; CFL <= 1 makes the update positive without clipping density.
+    for t in range(1,nt):
+        for sub in range(substeps):
+            f = (sub+.5)/substeps
+            for j in range(nl):
+                flux_in = inner_flux
+                for i in range(nr):
+                    nxt = min(i+1,nr-1)
+                    low = (speed[t-1,i,j]+speed[t-1,nxt,j])*.5
+                    high = (speed[t,i,j]+speed[t,nxt,j])*.5
+                    flux_out = (low+f*(high-low))*q[i,j]
+                    q[i,j] += cfl*(flux_in-flux_out)
+                    flux_in = flux_out
+        result[t] = q
+    result[0] = initial
+    return result
+
+
+def density_snapshots(previous, q, speed, step_s, radii):
+    dr_km = (radii[1]-radii[0])*u.AU.to(u.km)
+    inner_flux = 5*400 # cm^-3 (at 1 AU) * km/s
+    initial = previous is None
+    if initial:
+        next_speed = np.concatenate((speed[0,1:],speed[0,-1:]),axis=0)
+        q = inner_flux/(.5*(speed[0]+next_speed))
+        extended = speed
+    else:
+        extended = np.concatenate((previous[None],speed))
+    substeps = int(np.ceil(extended.max()*step_s/(.85*dr_km)))
+    density = transport_density(q,extended,substeps,step_s/(substeps*dr_km),inner_flux)
+    return density[-1].copy(), density[0 if initial else 1:]/(radii[None,:,None]**2)
 
 
 def fill_subgrid(out, report, events):
@@ -48,19 +92,21 @@ def fill_subgrid(out, report, events):
     missing = [i for i,e in enumerate(events) if e["crossingFrame"] is None]
     if not missing:
         return
-    r, angles = np.array(report["r"]), np.array(report["lon"])
+    r, angles = np.array(report["r"]), np.array(report["trackLon"])
+    map_angles = np.array(report["lon"])
     first = model_time(report["firstSample"])
     period = report["sampleSeconds"]
     times = np.arange(report["count"])*period
     launches = np.array([(model_time(events[i]["injection"])-first).total_seconds() for i in missing])
     phi = np.deg2rad([events[i]["gridLongitudeDeg"] for i in missing])
     rays = np.argmin(np.abs(np.angle(np.exp(1j*(angles[None,:]-phi[:,None])))),axis=1)
-    dim = len(r)*len(angles)
+    map_rays = np.argmin(np.abs(np.angle(np.exp(1j*(map_angles[None,:]-phi[:,None])))),axis=1)
+    dim = len(r)*len(map_angles)
     ambient = []
     for chunk in report["chunks"]:
         data = gzip.decompress((out/chunk["file"]).read_bytes())
-        diff = np.frombuffer(data,count=chunk["count"]*dim,dtype=np.uint8).reshape(-1,len(r),len(angles))
-        ambient.append(np.cumsum(diff,axis=1,dtype=np.uint8)[:,:,rays])
+        diff = np.frombuffer(data,count=chunk["count"]*dim,dtype=np.uint8).reshape(-1,len(r),len(map_angles))
+        ambient.append(np.cumsum(diff,axis=1,dtype=np.uint8)[:,:,map_rays])
     wind = 10**(report["speedLogZero"]+report["speedLogStep"]*np.concatenate(ambient))
     additions = {}
     for j,event_id in enumerate(missing):
@@ -93,7 +139,7 @@ def fill_subgrid(out, report, events):
             continue
         path = out/chunk["file"]
         original = gzip.decompress(path.read_bytes())
-        p = dim*size
+        p = 2*dim*size
         merged = bytearray(original[:p])
         for i in range(start,start+size):
             count = int.from_bytes(original[p:p+2],"little")
@@ -147,6 +193,7 @@ def run(events, out, through, tail_days):
         offset = (origin-START).total_seconds()
         period = model.rotation_period.to_value(u.s)
         angles = model.lon.to_value(u.rad)
+        map_angles = angles.reshape(MAP_LON,LON//MAP_LON).mean(axis=1)
         r = model.r.to_value(u.AU)
         km_to_au = u.km.to(u.AU)
         outer = r[-1]
@@ -167,6 +214,7 @@ def run(events, out, through, tail_days):
         model._defer_cme_coordinate_tracking = True
         total = int(np.ceil((span-offset)/sample))+1
         state = None
+        previous_speed = q = None
         started = np.zeros(len(events),dtype=bool)
         reached = np.full(len(events),-1,dtype=int)
         tails = np.zeros(len(events),dtype=bool)
@@ -210,10 +258,13 @@ def run(events, out, through, tail_days):
             model._chunk_n_cme = len(active)
             model.v_grid = model._zeros_grid(model.kms)
             model.solve([])
-            speed = model.v_grid.to_value(u.km/u.s)
+            speed = model.v_grid.to_value(u.km/u.s).reshape(count,len(r),MAP_LON,LON//MAP_LON).mean(axis=3)
             assert np.isfinite(speed).all() and speed.min() > 0
             tracers = model.cme_particles_r.value*km_to_au
-            payload = bytearray(encode(speed))
+            q,density = density_snapshots(previous_speed,q,speed,sample,r)
+            previous_speed = speed[-1].copy()
+            payload = bytearray(encode(speed,SPEED_LOG_ZERO,SPEED_LOG_STEP))
+            payload += encode(density,DENSITY_LOG_ZERO,DENSITY_LOG_STEP)
             for i in range(count):
                 front,rear = tracers[:,i,0],tracers[:,i,1]
                 started[active] |= np.any(np.isfinite(front),axis=1)
@@ -243,7 +294,7 @@ def run(events, out, through, tail_days):
             state = {"v":np.column_stack([model._final_v_state[j] for j in range(LON)]),
                      "cme_r":rr[live],"cme_v":vv[live]}
             model._set_time_grid(buffertime=0*u.s)
-            file = f"continuous-{first//FRAMES:03}.bin.gz"
+            file = f"fine-{first//FRAMES:03}.bin.gz"
             (out/file).write_bytes(gzip.compress(payload,compresslevel=6,mtime=0))
             chunks.append(dict(file=file,start=first,count=count))
             if first//FRAMES%12 == 0 or first+count == total:
@@ -256,21 +307,22 @@ def run(events, out, through, tail_days):
         e["rays"] = len(track_lons[i])
         e["status"] = "tracked" if frame >= 0 else "no resolved equatorial injection"
     first_utc = origin + timedelta(seconds=(STEP-1)*dt)
-    report = dict(domain="history",format="delta-log-u8-tracks",first=START.isoformat(),
+    report = dict(domain="history",format="delta-log-u8-density-tracks-v2",first=START.isoformat(),
                   launchEnd=LAUNCH_END.isoformat(),last=end.isoformat(),catalogThrough=through.isoformat(),
                   firstSample=first_utc.isoformat(),sampleSeconds=sample,count=total,framesPerFile=FRAMES,
-                  orientationUtc=origin.isoformat(),r=r.tolist(),lon=angles.tolist(),
+                  orientationUtc=origin.isoformat(),r=r.tolist(),lon=map_angles.tolist(),trackLon=angles.tolist(),
                   maxNeptuneAU=neptune,targetAU=RADIAL_LIMIT_AU,trackStepAU=TRACK_STEP_AU,
-                  speedLogZero=SPEED_LOG_ZERO,speedLogStep=SPEED_LOG_STEP,chunks=chunks,
+                  speedLogZero=SPEED_LOG_ZERO,speedLogStep=SPEED_LOG_STEP,
+                  densityLogZero=DENSITY_LOG_ZERO,densityLogStep=DENSITY_LOG_STEP,chunks=chunks,
                   tracked=int(np.count_nonzero(reached>=0)),catalogEntries=len(events))
     write_catalog(out,events)
-    write_json(out/"continuous.json",report)
+    write_json(out/"fine.json",report)
     print(f"{report['tracked']}/{len(events)} to {RADIAL_LIMIT_AU} AU; model grid {outer:.3f} AU; Neptune max {neptune:.3f} AU",flush=True)
 
 
 def write_catalog(out, events):
     catalog = gzip.compress(json.dumps(events,separators=(",",":")).encode(),compresslevel=6,mtime=0)
-    (out / "continuous-events.json.gz").write_bytes(catalog)
+    (out / "fine-events.json.gz").write_bytes(catalog)
 
 
 if __name__ == "__main__":
@@ -288,9 +340,9 @@ if __name__ == "__main__":
         data = [e for e in json.loads(payload) if model_time(e["first"]) <= args.through]
         catalog.write_bytes(gzip.compress(json.dumps(data,separators=(",",":")).encode(),compresslevel=6,mtime=0))
         run(data,path,args.through,args.tail_days)
-    meta = json.loads((path/"continuous.json").read_text())
-    data = json.loads(gzip.decompress((path/"continuous-events.json.gz").read_bytes()))
+    meta = json.loads((path/"fine.json").read_text())
+    data = json.loads(gzip.decompress((path/"fine-events.json.gz").read_bytes()))
     fill_subgrid(path,meta,data)
     write_catalog(path,data)
-    write_json(path/"continuous.json",meta)
+    write_json(path/"fine.json",meta)
     print(f"{meta['tracked']}/{len(data)} tracked ({meta.get('subgrid',0)} subgrid)",flush=True)

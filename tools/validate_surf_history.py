@@ -1,4 +1,4 @@
-"""Check annual chunk integrity and compare interpolation with withheld frames."""
+"""Check archive tracks, density integrity, and interpolation against withheld frames."""
 
 import gzip
 import json
@@ -12,14 +12,16 @@ ROOT = Path(__file__).resolve().parents[1] / "data"
 
 def verify_archive():
     root = ROOT / "surf-continuous"
-    m = json.loads((root / "continuous.json").read_text())
-    events = json.loads(gzip.decompress((root / "continuous-events.json.gz").read_bytes()))
+    m = json.loads((root / "fine.json").read_text())
+    events = json.loads(gzip.decompress((root / "fine-events.json.gz").read_bytes()))
     assert len(events) == m["catalogEntries"] == m["tracked"]
     assert m["r"][-1] >= m["targetAU"] >= m["maxNeptuneAU"]*1.1
     assert m["first"].startswith("2000-01-01") and m["launchEnd"].startswith("2027-01-01")
     assert m["last"].startswith("2027-")
     total = cursor = 0
     nr, nl = len(m["r"]), len(m["lon"])
+    assert nl == 48 and len(m["trackLon"]) == 192
+    assert m["format"] == "delta-log-u8-density-tracks-v2"
     max_dist = np.zeros(len(events))
     visible = np.zeros(len(events),dtype=int)
     max_simultaneous = 0
@@ -31,13 +33,17 @@ def verify_archive():
         speed = np.frombuffer(decoded[:stride], np.uint8).reshape(-1,nr,nl)
         speed = 10**(m["speedLogZero"]+m["speedLogStep"]*np.cumsum(speed,axis=1,dtype=np.uint8))
         assert np.isfinite(speed).all() and speed.min() > 0 and speed.max() < 5000
-        tracks = np.frombuffer(decoded[stride:],"<u2")
+        codes = np.frombuffer(decoded[stride:2*stride],np.uint8).reshape(-1,nr,nl)
+        density = 10**(m["densityLogZero"]+m["densityLogStep"]*np.cumsum(codes,axis=1,dtype=np.uint8))
+        assert np.isfinite(density).all() and np.all(density > 0)
+        assert np.mean(density[:,0,:]) > 1000*np.mean(density[:,-1,:])
+        tracks = np.frombuffer(decoded[2*stride:],"<u2")
         p = 0
         for _ in range(part["count"]):
             n = int(tracks[p])
             rows = tracks[p+1:p+1+n*4].reshape(-1,4)
             ids, rays, front, rear = rows.T
-            assert np.all(ids < len(events)) and np.all(rays < nl)
+            assert np.all(ids < len(events)) and np.all(rays < len(m["trackLon"]))
             assert np.all((front >= rear) | (rear == 65535))
             np.maximum.at(max_dist,ids,front*m["trackStepAU"])
             ids = np.unique(ids)

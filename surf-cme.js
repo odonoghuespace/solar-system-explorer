@@ -12,10 +12,13 @@ export async function openCME(domain) {
     return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip')));
   }
   const [meta,events] = await Promise.all([
-    get(`${prefix}${history ? 'continuous' : `surf-cme-20130411-${domain}`}.json`,'json'),
-    history ? inflate('continuous-events.json.gz').then(r => r.json()) : null,
+    get(`${prefix}${history ? 'fine' : `surf-cme-20130411-${domain}`}.json`,'json'),
+    history ? inflate('fine-events.json.gz').then(r => r.json()) : null,
   ]);
-  if (history) meta.events = events;
+  if (history) {
+    if (meta.format !== 'delta-log-u8-density-tracks-v2') throw new Error('Unknown archive data format.');
+    meta.events = events;
+  }
   const first = Date.parse(history ? meta.first : meta.event.firstObservedUtc);
   const boundary = history ? first : Date.parse(meta.event.innerBoundaryUtc);
   const last = history ? Date.parse(meta.last) : null;
@@ -28,6 +31,7 @@ export async function openCME(domain) {
     throw new Error('No valid UTC timestamps for this CME.');
   }
   const nr = meta.r.length, nl = meta.lon.length;
+  const ntl = history ? meta.trackLon.length : nl;
   const cells = nr*nl;
   const bytesPerFrame = 4*cells + 8*nl;
   const cache = new Map();
@@ -47,7 +51,7 @@ export async function openCME(domain) {
         const offsets = [];
         if (history) {
           const coords = new Uint16Array(bytes);
-          let p = part.count*cells/2;
+          let p = part.count*cells;
           for (let i = 0; i < part.count; i++) {
             offsets.push(p);
             const count = coords[p];
@@ -92,13 +96,13 @@ export async function openCME(domain) {
         const raw = new Uint16Array(bytes), pos = offsets[ix], tracks = new Map();
         for (let p = pos+1; p < pos+1+4*raw[pos]; p += 4) {
           const id = raw[p], j = raw[p+1];
-          if (id >= events.length || j >= nl) throw new Error('Invalid archive tracer index.');
-          if (!tracks.has(id)) tracks.set(id,new Float32Array(2*nl).fill(NaN));
+          if (id >= events.length || j >= ntl) throw new Error('Invalid archive tracer index.');
+          if (!tracks.has(id)) tracks.set(id,new Float32Array(2*ntl).fill(NaN));
           const tracer = tracks.get(id);
           tracer[j] = raw[p+2]*meta.trackStepAU;
-          tracer[nl+j] = raw[p+3] === 65535 ? NaN : raw[p+3]*meta.trackStepAU;
+          tracer[ntl+j] = raw[p+3] === 65535 ? NaN : raw[p+3]*meta.trackStepAU;
         }
-        return {speed:field(base),tracks};
+        return {speed:field(base),density:field(part.count*cells+base),tracks};
       }
       return {
         speed: new Uint16Array(bytes, offset, cells),
@@ -142,12 +146,18 @@ export const metric = {
   scaled: { min: -1, max: 1.7, labels: ['0.1','n × (r/AU)²','50'] },
 };
 
+const tracerOrder = new WeakMap();
+
 export function tracerSegments(tracer, meta, includeEdge=false) {
   const nl = meta.lon.length;
   const radialLimit = meta.r.at(-1) + (includeEdge ? .001 : -1e-5);
   const lon = meta.cme.gridLongitudeDeg*Math.PI/180;
-  const sorted = Array.from({length:nl}, (_,j) => j).sort((a,b) =>
-    angleDelta(meta.lon[a],lon) - angleDelta(meta.lon[b],lon));
+  let sorted = tracerOrder.get(meta.cme);
+  if (!sorted) {
+    const angularDistance = meta.lon.map(phi => angleDelta(phi,lon));
+    sorted = Array.from({length:nl},(_,j) => j).sort((a,b) => angularDistance[a]-angularDistance[b]);
+    tracerOrder.set(meta.cme,sorted);
+  }
   const result = [];
   const point = (r,j) => [r*Math.cos(meta.lon[j]), .00002, -r*Math.sin(meta.lon[j])];
   for (let side = 0; side < 2; side++) {

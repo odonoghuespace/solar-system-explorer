@@ -265,7 +265,7 @@ def main():
         wait(page,"new Date(solarQA.state().time).getUTCFullYear()===2000")
         assert datetime.fromtimestamp(state(page)["time"]/1000, timezone.utc).year == 2000
         assert state(page)["cme"]["targetAU"] == 33.5
-        assert page.locator("#cme-field option[value=density]").is_disabled()
+        assert page.locator("#cme-field option[value=density]").is_enabled()
         set_date(page,"2000-07-15")
         wait(page,"solarQA.state().cme.fraction > .02 && solarQA.state().cme.fraction < .98 && "
              "Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<172800000")
@@ -275,6 +275,16 @@ def main():
         assert page.get_by_role("link",name="Event source").is_visible()
         set_date(page,"2024-05-11")
         wait(page,"solarQA.state().cme.tracks>1 && Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<172800000")
+        field = page.locator("#cme-field")
+        field.select_option("speed")
+        wait(page,"document.querySelector('#legend-unit').textContent==='km/s'")
+        speed = canvas_pixels(page,95)
+        field.select_option("density")
+        wait(page,"document.querySelector('#legend-unit').textContent.includes('protons')")
+        assert canvas_pixels(page,95) != speed
+        field.select_option("scaled")
+        wait(page,"document.querySelector('#legend-unit').textContent.includes('AU')")
+        capture(page,args.out,"cme-continuous-density")
         page.get_by_role("button",name="Follow CME",exact=True).click()
         wait(page,"solarQA.state().selected==='cme' && solarQA.state().cme.tracked!==null")
         tracked = state(page)["cme"]["tracked"]
@@ -320,6 +330,8 @@ def main():
         wait(mobile,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
         set_date(mobile,"2024-05-11")
         wait(mobile,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible && solarQA.state().cme.tracks>1")
+        mobile.locator("#cme-field").select_option("scaled")
+        wait(mobile,"document.querySelector('#legend-unit').textContent.includes('AU')")
         canvas_pixels(mobile,95)
         capture(mobile,args.out,"mobile-cme-archive")
         assert not failures, failures

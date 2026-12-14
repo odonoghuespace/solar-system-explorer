@@ -80,8 +80,10 @@
   is logarithmic; density × (r/AU)² removes the leading geometric dilution
   to show relative structure more clearly. Magnetic flux-rope structure and a
   3D magnetic field are not modeled. See the [SURF paper](https://doi.org/10.1007/s11207-026-02738-7).
-- **Continuous 2000–2026 archive**: daily-scale equatorial speed maps from
-  SURF HUXt, with state and tracers carried between chunks on one inertial grid.
+- **Continuous 2000–2026 archive**: daily-scale equatorial speed and proton
+  density maps. The SURF/HUXt solver and CME tracers use 192 longitude rays
+  (1.875 degrees apart); the speed and density exports use 48. The wind and
+  tracers carry their state between chunks on an inertial grid.
   The 33.5 AU target exceeds 1.1 times Neptune's maximum sampled distance
   (30.121 AU) from the viewer's JPL ephemeris over the run. The included catalogue
   ends on 14 December 2026; the 2027 tail only propagates known eruptions.
@@ -92,12 +94,19 @@
   to 21.5 solar radii is estimated from the reported space speed. Both sources
   are filtered for usable parameters and equatorial coverage. No catalogued
   input does not mean there were no eruptions. The ambient wind is idealised,
-  not a historical validation data product. Thirty-four cones missed by the
-  equatorial grid are marked as passive tracers advected in the model wind,
+  not a historical validation data product. Cones missed by the equatorial
+  grid are marked as passive tracers advected in the model wind,
   not independent speed disturbances. Crossings are radial distances, not
   predicted Neptune impacts. Interpolation is for display.
   `data/surf-continuous/catalog-inputs.json.gz` records the normalized inputs;
-  `continuous-events.json.gz` includes the track method and crossing frame.
+  `fine-events.json.gz` includes the track method and crossing frame.
+- Archive density solves radial proton-number continuity with the prescribed
+  HUXt speeds. An upwind finite-volume update transports `n*(r/AU)^2` across
+  shells, assuming a uniform inner particle flux equivalent to 5 protons/cm³
+  at 1 AU and 400 km/s. There are no measured CME-specific densities, pressure
+  feedback, or pickup-ion sources in this layer. The speed between stored
+  samples is linearly interpolated for density transport. The separate April
+  2013 detailed replay still uses the original pressure-coupled hydro model.
 
 ## Reproduce
 
