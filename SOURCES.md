@@ -64,16 +64,22 @@
   21.5–430 solar radii. This independently scrubbed example has a synthetic
   corotating fast/slow boundary and contains no observed event. The canvas
   shows modeled radial speed in km/s on a solar-equatorial slice.
-- **CME:** SURF v1.1.0 `hydro-pui` (compressible radial solver with approximate
-  pickup-ion deceleration), 96 longitude bins, 0° latitude, synthetic rotating
-  fast/slow wind. One 850 km/s, 60°-wide cone injects plasma at 0.1 AU for
-  12 hours, with 600 protons/cm³ and 1 MK at the boundary. The 32.02 AU run
-  uses 8 solar-radius cells, 215 days of spin-up, and about 209 days after
-  launch. A separate 2 AU run with the same launch uses 1.5 solar-radius cells
-  to show the early phase. They are not stitched into a single trajectory.
+- **11 April 2013 CME:** The [NOAA cone fit compiled by NASA CCMC](https://ccmc.gsfc.nasa.gov/assessment/topics/SEP/campaign2020/20130411.php)
+  gives the first LASCO C2 sighting at 07:24 UTC, modeled passage of 21.5 solar
+  radii at 11:54 UTC, speed 743 km/s, direction 6° south and 17° east of the
+  Sun–Earth line, and a 48° half-width. The [CCMC validation report](https://ccmc.gsfc.nasa.gov/static/files/CCMC_SWPC_annex_final_report.pdf#page=4)
+  records the observed near-Earth shock at 22:15 UTC on 13 April; this is not a
+  timing constraint imposed on the SURF solver.
+- SURF v1.1.0 `hydro-pui` uses 96 longitude bins in the solar equatorial plane.
+  The launch parameters above are observation-based. The background is an
+  idealised rotating fast/slow wind, not the measured wind on that date; 12 h,
+  600 protons/cm³, and 1 MK are assumed injection parameters. The 32.02 AU run
+  uses 8 solar-radius cells and 215 days of spin-up before the displayed UTC
+  window; the 2 AU run uses 1.5 solar-radius cells. They are not stitched.
 - Gold lines follow SURF's front and rear tracers. They are not shock contours:
   compression can propagate ahead of them. The earliest front tracer crosses
-  30 AU around day 101; this is not a Neptune encounter or a forecast. Density
+  30 AU about 103 days after injection; this is not an observed feature at
+  Neptune or a forecast. Density
   is logarithmic; density × (r/AU)² removes the leading geometric dilution
   to show relative structure more clearly. Magnetic flux-rope structure and a
   3D magnetic field are not modeled. See the [SURF paper](https://doi.org/10.1007/s11207-026-02738-7).

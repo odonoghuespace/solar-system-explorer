@@ -365,7 +365,7 @@ function updateState() {
     factsStamp = dataStamp;
     updateFacts();
   }
-  wind.update(et, attitude(bodies.get(10).orientation, et, catalog.matrix));
+  wind.update(time, attitude(bodies.get(10).orientation, et, catalog.matrix));
 }
 
 function frameCamera(top = false, moons = false) {
@@ -510,6 +510,7 @@ function navigate(key, shift) {
 }
 
 function playToggle() {
+  if (!playing) wind.stop();
   playing = !playing;
   $('play').setAttribute('aria-pressed', String(playing));
   $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
@@ -619,7 +620,16 @@ async function main() {
   wind = makeWind(T, scene, catalog.auKm, mode => {
     if (mode === 'surf' || mode === 'cme') choose(0);
     stamp = null;
-  }, notice);
+  }, notice, {
+    now: () => time,
+    seek(ms) {
+      if (playing) playToggle();
+      setTime(ms);
+    },
+    earthAt(ms) {
+      return toWorld(packPosition(planets, 399, epochSeconds(ms, catalog.leap)));
+    },
+  });
   bind();
   const resize = () => {
     camera.aspect = dom.clientWidth / dom.clientHeight;

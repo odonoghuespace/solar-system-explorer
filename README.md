@@ -18,10 +18,11 @@ catalog of planetary satellites.
 - **Parker spiral** displays a constant radial-wind field guide in the solar
   equatorial plane. **SURF example** displays the actual result of a run with a
   synthetic boundary. Its separate clock is elapsed model time.
-- **SURF CME · 32 AU** shows a locally computed `hydro-pui` run with one
-  synthetic cone CME. Inspect speed, proton density, or density × r² (to
-  reveal compressions far from the Sun). The gold outline traces the injected
-  CME plasma. Switch to **2 AU** for a finer independent run of the same launch.
+- **SURF CME · 32 AU** models the observed **11 April 2013 CME**. Both playback
+  and the main timeline use the same UTC date. The overlay is hidden outside
+  the archive. Switch to **2 AU** for a finer run covering the first 12 days.
+  Speed, density and the gold plasma outline are model output, not images of
+  the CME. The ambient solar wind is idealised.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded
 on demand in five-year packs. Serve the checkout with:

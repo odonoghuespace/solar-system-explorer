@@ -9,7 +9,7 @@ FRAMES_PER_FILE = 16
 
 
 def pack(domain):
-    stem = f"surf-cme-{domain}"
+    stem = f"surf-cme-20130411-{domain}"
     json_path = ROOT / f"{stem}.json"
     run = json.loads(json_path.read_text(encoding="ascii"))
     record = 4 * len(run["r"]) * len(run["lon"]) + 8 * len(run["lon"])

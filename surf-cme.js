@@ -5,7 +5,16 @@ const get = async (name, type) => {
 };
 
 export async function openCME(domain) {
-  const meta = await get(`surf-cme-${domain}.json`, 'json');
+  const meta = await get(`surf-cme-20130411-${domain}.json`, 'json');
+  const boundary = Date.parse(meta.event.innerBoundaryUtc);
+  const first = Date.parse(meta.event.firstObservedUtc);
+  const times = meta.days.map(day => Math.round(boundary + day*86_400_000));
+  // SURF inverts Carrington rotation numerically; remove sub-second roundoff
+  // at the first output so the observed timestamp is always in coverage.
+  if (Math.abs(times[0]-first) < 1000) times[0] = first;
+  if (!Number.isFinite(first) || !Number.isFinite(boundary) || !times.every(Number.isFinite)) {
+    throw new Error('No valid UTC timestamps for this CME.');
+  }
   const nr = meta.r.length, nl = meta.lon.length;
   const cells = nr*nl;
   const bytesPerFrame = 4*cells + 8*nl;
@@ -35,7 +44,7 @@ export async function openCME(domain) {
   }
 
   return {
-    meta,
+    meta, first, boundary, times,
     async frame(index) {
       const k = Math.floor(index / meta.framesPerFile);
       const bytes = await block(k);
@@ -54,14 +63,15 @@ export async function openCME(domain) {
   };
 }
 
-export function nearestFrame(days, wanted) {
-  let lo = 0, hi = days.length-1;
+export function frameAtUtc(times, wanted) {
+  if (wanted < times[0] || wanted > times.at(-1)) return -1;
+  let lo = 0, hi = times.length;
   while (hi-lo > 1) {
     const mid = (lo+hi) >> 1;
-    if (days[mid] <= wanted) lo = mid;
+    if (times[mid] <= wanted) lo = mid;
     else hi = mid;
   }
-  return Math.abs(days[lo]-wanted) <= Math.abs(days[hi]-wanted) ? lo : hi;
+  return lo;
 }
 
 export const metric = {
@@ -73,7 +83,7 @@ export const metric = {
 export function tracerSegments(tracer, meta) {
   const nl = meta.lon.length;
   const radialLimit = meta.r.at(-1) - 1e-5;
-  const lon = meta.cme.longitudeDeg*Math.PI/180;
+  const lon = meta.cme.gridLongitudeDeg*Math.PI/180;
   const sorted = Array.from({length:nl}, (_,j) => j).sort((a,b) =>
     angleDelta(meta.lon[a],lon) - angleDelta(meta.lon[b],lon));
   const result = [];

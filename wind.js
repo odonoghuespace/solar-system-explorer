@@ -1,7 +1,7 @@
 import { parkerAzimuth } from './ephemeris.js';
-import { openCME, nearestFrame, metric, tracerSegments } from './surf-cme.js';
+import { openCME, frameAtUtc, metric, tracerSegments } from './surf-cme.js';
 
-export function makeWind(T, scene, auKm, onChange, notice) {
+export function makeWind(T, scene, auKm, onChange, notice, clock) {
   const $ = id => document.getElementById(id);
   const group = new T.Group();
   group.visible = false;
@@ -19,7 +19,7 @@ export function makeWind(T, scene, auKm, onChange, notice) {
   }
   let mode = 'off', meta, data, mesh, loading, oldSpeed, oldFrame = -1;
   let domain = 'outer', generation = 0, cmeFrame = -1, modelPlaying = false, tickAt = 0;
-  let cmeDay = 30, cmePending = false;
+  let cmeDay = null, requestedFrame = -1, cmePending = false;
   const cmeRuns = new Map();
   const cmeMeshes = new Map();
   const cmeCache = new Map();
@@ -32,6 +32,10 @@ export function makeWind(T, scene, auKm, onChange, notice) {
   group.add(outline);
   const colors = ['#19375a','#238c9a','#85c085','#f5c36b'].map(x => new T.Color(x));
   const color = new T.Color();
+  const north = new T.Vector3(), anchor = new T.Vector3(), west = new T.Vector3();
+  const cmeBasis = new T.Matrix4();
+  const utc = new Intl.DateTimeFormat('en-GB', {timeZone:'UTC', day:'2-digit', month:'short',
+    hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
 
   function drawParker() {
     const speed = Number($('wind-speed').value);
@@ -149,10 +153,6 @@ export function makeWind(T, scene, auKm, onChange, notice) {
     outline.visible = $('cme-tracer').checked && positions.length > 0;
     cmeFrame = k;
     cmeDay = m.days[k];
-    $('run-value').textContent = cmeDay < 0
-      ? `−${Math.abs(cmeDay).toFixed(2)} d`
-      : `+${cmeDay.toFixed(2)} d`;
-    $('run-note').textContent = 'Synthetic 850 km/s CME · 60° cone';
   }
 
   function currentCME() { return cmeCache.get(domain); }
@@ -161,6 +161,7 @@ export function makeWind(T, scene, auKm, onChange, notice) {
     const run = currentCME();
     if (!run || mode !== 'cme') return;
     const token = ++generation;
+    requestedFrame = k;
     cmePending = true;
     try {
       const frame = await run.frame(k);
@@ -168,7 +169,44 @@ export function makeWind(T, scene, auKm, onChange, notice) {
     } catch (error) {
       if (token === generation) $('run-note').textContent = error.message;
     } finally {
-      if (token === generation) cmePending = false;
+      if (token === generation) {
+        requestedFrame = -1;
+        cmePending = false;
+      }
+    }
+  }
+
+  function syncCME(ms) {
+    const run = currentCME();
+    if (!run) return;
+    const k = frameAtUtc(run.times, ms);
+    const inRange = k >= 0;
+    $('run-frame').value = inRange ? k : ms < run.first ? 0 : run.times.length-1;
+    $('run-play').disabled = !inRange;
+    $('run-value').textContent = inRange ? utc.format(ms) : '';
+    $('run-note').textContent = !inRange ? 'Outside this run. Jump to 11 Apr 2013 or switch range.'
+      : ms < run.boundary ? 'First seen 07:24 UTC. Model starts at 0.1 AU at 11:54 UTC.'
+      : 'Observed CME · 743 km/s · 48° half-width';
+    if (!inRange) {
+      if (cmePending || cmeFrame !== -1) ++generation;
+      cmePending = false;
+      requestedFrame = cmeFrame = -1;
+      cmeDay = null;
+      setModelPlaying(false);
+      cmeMeshes.get(domain).visible = false;
+      outline.visible = false;
+    } else if (k !== cmeFrame && k !== requestedFrame) {
+      if (Math.abs(k-cmeFrame) > 1) {
+        cmeMeshes.get(domain).visible = false;
+        outline.visible = false;
+        cmeFrame = -1;
+        cmeDay = null;
+      }
+      void drawCME(k);
+    } else if (k === cmeFrame && cmePending && k !== requestedFrame) {
+      ++generation;
+      cmePending = false;
+      requestedFrame = -1;
     }
   }
 
@@ -181,13 +219,13 @@ export function makeWind(T, scene, auKm, onChange, notice) {
     window.lucide?.createIcons();
   }
 
-  async function chooseDomain(next, jumpCamera=true) {
-    const previousDays = cmeDay;
+  async function chooseDomain(next, enterEvent=false) {
     domain = next;
     const token = ++generation;
     setModelPlaying(false);
     cmePending = true;
-    cmeFrame = -1;
+    cmeFrame = requestedFrame = -1;
+    cmeDay = null;
     $('run-frame').disabled = true;
     $('run-play').disabled = true;
     $('cme-launch').disabled = true;
@@ -207,16 +245,12 @@ export function makeWind(T, scene, auKm, onChange, notice) {
       cmeCache.set(next,run);
       if (!cmeMeshes.has(next)) cmeMeshes.set(next,makeMesh(run.meta));
       $('run-frame').max = run.meta.days.length-1;
-      // If the event has passed 2 AU, enter the high-resolution run near launch.
-      const day = next === 'inner' && previousDays > run.meta.days.at(-1) ? 1 : previousDays;
-      const k = nearestFrame(run.meta.days,day);
-      $('run-frame').value = k;
-      await drawCME(k);
-      if (mode !== 'cme' || domain !== next) return;
       $('run-frame').disabled = false;
-      $('run-play').disabled = false;
       $('cme-launch').disabled = false;
-      if (jumpCamera) onChange('cme');
+      if (enterEvent && frameAtUtc(run.times,clock.now()) < 0) clock.seek(run.first);
+      cmePending = false;
+      syncCME(clock.now());
+      onChange('cme');
     } catch (error) {
       if (token === generation) {
         cmePending = false;
@@ -227,15 +261,20 @@ export function makeWind(T, scene, auKm, onChange, notice) {
 
   $('wind-speed').oninput = drawParker;
   $('run-frame').oninput = () => {
-    if (mode === 'cme') void drawCME(Number($('run-frame').value));
+    if (mode === 'cme') {
+      const run = currentCME();
+      if (run) clock.seek(run.times[Number($('run-frame').value)]);
+    }
     else drawSurf();
   };
   $('run-play').onclick = () => {
+    const play = !modelPlaying;
     if (!modelPlaying && $('run-frame').value === $('run-frame').max) {
       $('run-frame').value = 0;
       $('run-frame').oninput();
     }
-    setModelPlaying(!modelPlaying);
+    if (play && mode === 'cme') clock.seek(clock.now());
+    setModelPlaying(play);
   };
   $('cme-inner').onclick = () => { if (domain !== 'inner') void chooseDomain('inner'); };
   $('cme-outer').onclick = () => { if (domain !== 'outer') void chooseDomain('outer'); };
@@ -243,13 +282,15 @@ export function makeWind(T, scene, auKm, onChange, notice) {
     const run = currentCME();
     if (!run) return;
     setModelPlaying(false);
-    const k = nearestFrame(run.meta.days,0);
-    $('run-frame').value = k;
-    void drawCME(k);
+    clock.seek(run.first);
   };
-  $('cme-field').onchange = () => void drawCME(Number($('run-frame').value));
+  $('cme-field').onchange = () => {
+    const run = currentCME();
+    const k = run ? frameAtUtc(run.times,clock.now()) : -1;
+    if (k >= 0) void drawCME(k);
+  };
   $('cme-tracer').onchange = () => {
-    outline.visible = mode === 'cme' && $('cme-tracer').checked &&
+    outline.visible = mode === 'cme' && cmeMeshes.get(domain)?.visible && $('cme-tracer').checked &&
       (outline.geometry.getAttribute('position')?.count ?? 0) > 0;
   };
   let exampleFrame = 0;
@@ -262,13 +303,15 @@ export function makeWind(T, scene, auKm, onChange, notice) {
     $('surf-pane').hidden = mode !== 'surf' && mode !== 'cme';
     $('cme-controls').hidden = mode !== 'cme';
     $('cme-launch').hidden = mode !== 'cme';
+    $('run-caption').textContent = mode === 'cme' ? 'UTC' : 'Model time';
     guides.visible = mode === 'parker';
     group.visible = mode !== 'off';
     outline.visible = false;
     if (mesh) mesh.visible = false;
     for (const surface of cmeMeshes.values()) surface.visible = false;
     if (mode === 'cme') {
-      await chooseDomain(domain);
+      // Reopening the event always makes the full archive accessible.
+      await chooseDomain('outer',true);
       return;
     }
     if (mode === 'parker') drawParker();
@@ -298,8 +341,12 @@ export function makeWind(T, scene, auKm, onChange, notice) {
     get radius() { return mode === 'cme' ? (currentCME()?.meta.r.at(-1) ?? 32) : 2; },
     get cmeState() {
       return { domain, frame:cmeFrame, day:cmeDay, playing:modelPlaying,
+        frameUtc:currentCME()?.times[cmeFrame] ?? null,
+        first:currentCME()?.first ?? null, last:currentCME()?.times.at(-1) ?? null,
+        visible:mode === 'cme' && !!cmeMeshes.get(domain)?.visible,
         traceVertices:outline.visible ? outline.geometry.getAttribute('position').count : 0 };
     },
+    stop() { if (modelPlaying) setModelPlaying(false); },
     tick(now) {
       if (!modelPlaying || (mode === 'cme' && cmePending) || now < tickAt) return;
       tickAt = now + (mode === 'cme' && domain === 'inner' ? 78 : 48);
@@ -308,9 +355,19 @@ export function makeWind(T, scene, auKm, onChange, notice) {
       $('run-frame').value = k+1;
       $('run-frame').oninput();
     },
-    update(_et, sun) {
+    update(ms, sun) {
       if (mode === 'off' || !sun) return;
-      group.quaternion.setFromUnitVectors(new T.Vector3(0,1,0), new T.Vector3(...sun.north));
+      north.fromArray(sun.north);
+      const run = mode === 'cme' ? currentCME() : null;
+      if (run) {
+        // SURF's sidereal longitude zero is the initial Sun-Earth line.
+        anchor.fromArray(clock.earthAt(run.first)).projectOnPlane(north).normalize();
+        west.crossVectors(anchor,north);
+        group.quaternion.setFromRotationMatrix(cmeBasis.makeBasis(anchor,north,west));
+        syncCME(ms);
+      } else {
+        group.quaternion.setFromUnitVectors(anchor.set(0,1,0),north);
+      }
     }
   };
 }
