@@ -111,3 +111,43 @@ export function tracerSegments(tracer, meta) {
 function angleDelta(a,b) {
   return Math.atan2(Math.sin(a-b),Math.cos(a-b));
 }
+
+export function tracerTarget(tracer, meta) {
+  const nl = meta.lon.length, inner = meta.r[0], outer = meta.r.at(-1);
+  const axis = meta.cme.gridLongitudeDeg*Math.PI/180;
+  const rays = Array.from({length:nl}, (_,j) => {
+    const front = Math.min(outer,tracer[j]);
+    const rear = tracer[nl+j] > 0 ? Math.max(inner,tracer[nl+j]) : inner;
+    return front > rear + 1e-5 ? {front,rear} : null;
+  });
+  let centre = -1;
+  for (let j = 0; j < nl; j++) {
+    if (rays[j] && (centre < 0 || Math.abs(angleDelta(meta.lon[j],axis)) <
+      Math.abs(angleDelta(meta.lon[centre],axis)))) centre = j;
+  }
+  if (centre < 0) return null;
+  // Stay inside the traced plasma, halfway from rear to front on the
+  // closest occupied ray to the cone axis (a centroid can fall in the gap).
+  const mid = (rays[centre].front+rays[centre].rear)/2;
+  const phi = meta.lon[centre];
+  let extent = .02;
+  for (let j = 0; j < nl; j++) {
+    if (!rays[j]) continue;
+    for (const r of [rays[j].rear,rays[j].front]) {
+      extent = Math.max(extent,Math.hypot(r*Math.cos(meta.lon[j])-mid*Math.cos(phi),
+        r*Math.sin(meta.lon[j])-mid*Math.sin(phi)));
+    }
+  }
+  return {
+    point: [mid*Math.cos(phi),0,-mid*Math.sin(phi)], extent,
+    contains(x,z) {
+      const pos = (angleDelta(Math.atan2(-z,x),meta.lon[0])+2*Math.PI)%(2*Math.PI)*nl/(2*Math.PI);
+      const nearest = Math.round(pos)%nl;
+      if (!rays[nearest]) return false;
+      const left = Math.floor(pos)%nl, right = (left+1)%nl, mix = pos-Math.floor(pos);
+      const a = rays[left] ?? rays[nearest], b = rays[right] ?? rays[nearest];
+      const r = Math.hypot(x,z);
+      return r >= a.rear+(b.rear-a.rear)*mix && r <= a.front+(b.front-a.front)*mix;
+    },
+  };
+}

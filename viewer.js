@@ -14,6 +14,7 @@ const labelRoot = $('labels');
 const notice = message => { $('notice').textContent = message; };
 const refreshIcons = () => window.lucide?.createIcons();
 const query = new URLSearchParams(location.search);
+const CME = 'cme';
 let time = clamp(Date.now(), START, END);
 const requestedDate = query.get('date');
 if (requestedDate && Number.isFinite(Date.parse(requestedDate))) time = clamp(Date.parse(requestedDate), START, END);
@@ -26,6 +27,7 @@ const xy = new T.Vector3(), scratch = new T.Vector3(), focusOffset = new T.Vecto
 const xAxis = new T.Vector3(), yAxis = new T.Vector3(), zAxis = new T.Vector3();
 const basis = new T.Matrix4();
 const target = new T.Vector3(), lastTarget = new T.Vector3();
+const cmePoint = new T.Vector3();
 const materials = new Map();
 const fmt = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const dateText = new Intl.DateTimeFormat('en-GB', {
@@ -339,6 +341,8 @@ function updateState() {
       else drawOrbit(view, planets, et, views.get(10).world, 1);
     }
   }
+  wind.update(time, attitude(bodies.get(10).orientation, et, catalog.matrix));
+  if (selected === CME) return;
   const item = views.get(selected);
   if (item?.group.visible) {
     target.copy(item.world);
@@ -365,7 +369,29 @@ function updateState() {
     factsStamp = dataStamp;
     updateFacts();
   }
-  wind.update(time, attitude(bodies.get(10).orientation, et, catalog.matrix));
+}
+
+function followCME() {
+  const centre = wind.centre(cmePoint);
+  $('cme-follow').disabled = !centre;
+  if (selected !== CME) return;
+  if (centre) {
+    target.copy(centre);
+    if (frameFit) {
+      frameFit = false;
+      frameCamera();
+    } else {
+      focusOffset.subVectors(target,lastTarget);
+      camera.position.add(focusOffset);
+      controls.target.add(focusOffset);
+      lastTarget.copy(target);
+    }
+  }
+  const key = `cme/${centre ? target.toArray().join('/') : wind.waiting ? 'loading' : 'absent'}`;
+  if (factsStamp !== key) {
+    factsStamp = key;
+    updateFacts();
+  }
 }
 
 function frameCamera(top = false, moons = false) {
@@ -375,8 +401,11 @@ function frameCamera(top = false, moons = false) {
   const size = view?.radius ?? .004;
   const ringExtent = view?.body.id === 699 ? 2.28 : 1;
   let distance = selected ? size * ringExtent * (mobile ? 8.5 : 5.5) : (mobile ? 112 : 61);
-  if (wind?.mode === 'surf' && !selected) distance = 4.35;
   if (wind?.mode === 'cme' && !selected) distance = wind.radius * (mobile ? 3.7 : 2.8);
+  if (selected === CME) {
+    if (!wind.centre(cmePoint)) return;
+    distance = wind.extent * (mobile ? 4.8 : 3.6);
+  }
   controls.target.copy(target);
   if (moons) {
     const system = activeSystem(), center = views.get(system);
@@ -388,9 +417,9 @@ function frameCamera(top = false, moons = false) {
     distance = outer * (mobile ? 7.6 : 3.65);
   }
   const direction = new T.Vector3().subVectors(camera.position, lastTarget).normalize();
-  if (!selected || direction.lengthSq() < .5) direction.set(.12, 1, .65).normalize();
+  if (!selected || selected === CME || direction.lengthSq() < .5) direction.set(.12, 1, .65).normalize();
   if (top) direction.set(0,1,.001).normalize();
-  if (selected && !top) {
+  if (view && !top) {
     // Start on the illuminated hemisphere; subsequent dragging can see the night side.
     const lit = target.clone().negate().normalize();
     if (lit.lengthSq() > .5) direction.copy(lit).add(new T.Vector3(.2,.48,.2)).normalize();
@@ -401,28 +430,43 @@ function frameCamera(top = false, moons = false) {
 }
 
 function choose(id) {
-  if (id !== 0 && !bodies.has(id)) return;
+  if (id === CME ? !wind.centre(cmePoint) : id !== 0 && !bodies.has(id)) return;
   const hadFocus = document.activeElement?.classList.contains('body-button');
   selected = id;
   frameFit = true;
   frameSystemWhenReady = false;
+  factsStamp = '';
   stamp = null;
   const system = activeSystem();
   if (system && bodies.get(system).moons.length) openSystems.add(system);
   $('frame-moons').disabled = !bodies.get(system)?.moons.length;
+  $('cme-follow').setAttribute('aria-pressed',String(id === CME));
   catalogUI();
   if (hadFocus) document.querySelector(`.body-button[data-body="${id}"]`)?.focus();
   setTime(time);
   updateState();
+  if (id === CME) followCME();
 }
 
 function updateFacts() {
   const view = views.get(selected), info = $('facts');
   const label = $('object-name'), source = $('object-source');
+  info.replaceChildren();
+  const fact = (name, value) => {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = name; dd.textContent = value; info.append(dt, dd);
+  };
+  if (selected === CME) {
+    $('kind').textContent = 'CORONAL MASS EJECTION';
+    label.textContent = '11 April 2013 CME';
+    const centre = wind.centre(cmePoint);
+    if (centre) fact('From Sun',`${fmt.format(centre.length())} AU`);
+    source.textContent = centre ? 'SURF plasma centre' : wind.waiting ? 'Loading CME frame…' : 'No CME plasma at this time';
+    return;
+  }
   if (!view) {
     $('kind').textContent = 'JPL EPHEMERIDES';
     label.textContent = 'Solar system';
-    info.replaceChildren();
     source.textContent = `8 planets · ${catalog.bodies.length-9} moons`;
     return;
   }
@@ -430,11 +474,6 @@ function updateFacts() {
   const planet = body.parent === 10, isMoon = !!body.parent && !planet;
   $('kind').textContent = planet ? 'PLANET' : isMoon ? `MOON OF ${parent.name.toUpperCase()}` : 'STAR';
   label.textContent = body.name;
-  info.replaceChildren();
-  const fact = (name, value) => {
-    const dt = document.createElement('dt'), dd = document.createElement('dd');
-    dt.textContent = name; dd.textContent = value; info.append(dt, dd);
-  };
   fact('Radius', `${fmt.format(body.radii[0])} km`);
   if (planet && view.group.visible) fact('From Sun', `${fmt.format(view.world.length())} AU`);
   if (isMoon && view.group.visible) fact('From parent',
@@ -454,6 +493,21 @@ function labels() {
   const outside = [...document.querySelectorAll('#catalog, #scene-controls, #wind, #inspector, #timeline')]
     .filter(el => el.offsetWidth).map(el => el.getBoundingClientRect());
   const used = [];
+  const marker = $('cme-marker');
+  marker.hidden = true;
+  if (wind.centre(cmePoint)) {
+    xy.copy(cmePoint).project(camera);
+    const x = (xy.x*.5+.5)*width, y = (1-xy.y)*.5*height;
+    const box = {left:x-12, right:x+12, top:y-12, bottom:y+12};
+    if (xy.z > -1 && xy.z < 1 && x > 12 && x < width-12 && y > 12 && y < height-12 &&
+        !outside.some(b => box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top)) {
+      marker.hidden = false;
+      marker.style.left = `${x}px`;
+      marker.style.top = `${y}px`;
+      marker.setAttribute('aria-current',String(selected === CME));
+      used.push(box);
+    }
+  }
   const focus = views.get(selected);
   const focusPoint = focus?.world.clone().project(camera);
   const focusX = focusPoint && (focusPoint.x*.5+.5)*width;
@@ -535,6 +589,8 @@ function bind() {
   if (innerWidth <= 520) $('fold').click();
   $('system').onclick = () => choose(0);
   $('recenter').onclick = () => frameCamera();
+  $('cme-follow').onclick = () => choose(selected === CME ? 0 : CME);
+  $('cme-marker').onclick = () => choose(CME);
   $('frame-moons').onclick = () => {
     const system = activeSystem();
     if (!bodies.get(system)?.moons.length) return;
@@ -583,7 +639,8 @@ function bind() {
     const ray = new T.Raycaster();
     ray.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1, 1-(e.clientY-r.top)/r.height*2),camera);
     const hit = ray.intersectObjects([...views.values()].filter(v => v.group.visible).map(v => v.mesh), false)[0];
-    if (hit) choose(hit.object.userData.bodyId);
+    if (wind.hit(ray.ray) < (hit?.distance ?? Infinity)) choose(CME);
+    else if (hit) choose(hit.object.userData.bodyId);
     dom.focus({preventScroll:true});
   });
 }
@@ -617,10 +674,10 @@ async function main() {
   const sphere = new T.SphereGeometry(1, 64, 40);
   // The centered meridian of an east-positive map is +X; east lies toward -Z.
   for (const body of catalog.bodies) createBody(body, sphere);
-  wind = makeWind(T, scene, catalog.auKm, mode => {
-    if (mode === 'surf' || mode === 'cme') choose(0);
+  wind = makeWind(T, scene, catalog.auKm, (mode, enterEvent) => {
+    if ((mode === 'cme' && (enterEvent || !selected)) || (mode !== 'cme' && selected === CME)) choose(0);
     stamp = null;
-  }, notice, {
+  }, {
     now: () => time,
     seek(ms) {
       if (playing) playToggle();
@@ -651,6 +708,7 @@ async function main() {
     }
     updateState();
     wind.tick(now);
+    followCME();
     controls.update();
     stars.position.copy(camera.position);
     renderer.render(scene,camera);
@@ -660,7 +718,8 @@ async function main() {
   if (query.has('qa')) window.solarQA = {
     state: () => ({time, renderedTime, selected, overview, target:target.toArray(), camera:camera.position.toArray(),
       controlsTarget:controls.target.toArray(), count:views.size, orbitsOn, axesOn, playing,
-      renderer:renderer.info.render, wind:wind.mode, surf:wind.ready, cme:wind.cmeState,
+      renderer:renderer.info.render, wind:wind.mode,
+      cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,
         texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),
         tilt:v.frame.quaternion.toArray(), line:v.line?.visible ?? false}))})

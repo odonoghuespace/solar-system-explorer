@@ -1,7 +1,7 @@
 import { parkerAzimuth } from './ephemeris.js';
-import { openCME, frameAtUtc, metric, tracerSegments } from './surf-cme.js';
+import { openCME, frameAtUtc, metric, tracerSegments, tracerTarget } from './surf-cme.js';
 
-export function makeWind(T, scene, auKm, onChange, notice, clock) {
+export function makeWind(T, scene, auKm, onChange, clock) {
   const $ = id => document.getElementById(id);
   const group = new T.Group();
   group.visible = false;
@@ -17,7 +17,7 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
     line.frustumCulled = false;
     guides.add(line);
   }
-  let mode = 'off', meta, data, mesh, loading, oldSpeed, oldFrame = -1;
+  let mode = 'off', oldSpeed, plasma = null;
   let domain = 'outer', generation = 0, cmeFrame = -1, modelPlaying = false, tickAt = 0;
   let cmeDay = null, requestedFrame = -1, cmePending = false;
   const cmeRuns = new Map();
@@ -34,6 +34,8 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
   const color = new T.Color();
   const north = new T.Vector3(), anchor = new T.Vector3(), west = new T.Vector3();
   const cmeBasis = new T.Matrix4();
+  const hitPoint = new T.Vector3(), inverse = new T.Quaternion();
+  const plane = new T.Plane();
   const utc = new Intl.DateTimeFormat('en-GB', {timeZone:'UTC', day:'2-digit', month:'short',
     hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
 
@@ -57,23 +59,6 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
     const coord = Math.max(0, Math.min(3, (value-min)*3/(max-min)));
     const lo = Math.min(2, Math.floor(coord));
     return color.copy(colors[lo]).lerp(colors[lo+1],coord-lo);
-  }
-
-  function drawSurf() {
-    if (!meta) return;
-    const k = Number($('run-frame').value);
-    $('run-value').textContent = `Day ${meta.days[k].toFixed(2)}`;
-    if (k === oldFrame) return;
-    oldFrame = k;
-    const c = mesh.geometry.getAttribute('color');
-    const ni = meta.r.length, nj = meta.lon.length;
-    for (let i = 0; i < ni; i++) {
-      for (let j = 0; j <= nj; j++) {
-        const v = colorAt(data[(k*ni+i)*nj+j%nj]);
-        c.setXYZ(i*(nj+1)+j,v.r,v.g,v.b);
-      }
-    }
-    c.needsUpdate = true;
   }
 
   function makeMesh(metadata) {
@@ -100,27 +85,6 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
     surface.renderOrder = -1;
     group.add(surface);
     return surface;
-  }
-
-  async function prepare() {
-    const [a,b] = await Promise.all([fetch('./data/surf.json'),fetch('./data/surf.bin')]);
-    if (!a.ok || !b.ok) throw new Error('SURF run data could not be loaded.');
-    const [metadata, binary] = await Promise.all([a.json(),b.arrayBuffer()]);
-    const ni = metadata.r.length,nj = metadata.lon.length;
-    if (binary.byteLength !== 2*ni*nj*metadata.days.length) throw new Error('SURF data are incomplete.');
-    data = new Uint16Array(binary);
-    mesh = makeMesh(metadata);
-    meta = metadata;
-  }
-
-  function showExample() {
-    mesh.visible = true;
-    const metadata = meta;
-    writeLegend(['250','km/s','750']);
-    $('run-frame').disabled = false;
-    $('run-frame').max = metadata.days.length-1;
-    $('run-note').textContent = `SURF ${metadata.version} · synthetic boundary`;
-    drawSurf();
   }
 
   function writeLegend([min,unit,max]) {
@@ -151,11 +115,16 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
     outline.geometry = new T.BufferGeometry();
     outline.geometry.setAttribute('position',new T.BufferAttribute(positions,3));
     outline.visible = $('cme-tracer').checked && positions.length > 0;
+    plasma = tracerTarget(frame.tracer,m);
     cmeFrame = k;
     cmeDay = m.days[k];
   }
 
   function currentCME() { return cmeCache.get(domain); }
+
+  function visiblePlasma() {
+    return mode === 'cme' && cmeMeshes.get(domain)?.visible ? plasma : null;
+  }
 
   async function drawCME(k) {
     const run = currentCME();
@@ -250,7 +219,7 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
       if (enterEvent && frameAtUtc(run.times,clock.now()) < 0) clock.seek(run.first);
       cmePending = false;
       syncCME(clock.now());
-      onChange('cme');
+      onChange('cme', enterEvent);
     } catch (error) {
       if (token === generation) {
         cmePending = false;
@@ -265,7 +234,6 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
       const run = currentCME();
       if (run) clock.seek(run.times[Number($('run-frame').value)]);
     }
-    else drawSurf();
   };
   $('run-play').onclick = () => {
     const play = !modelPlaying;
@@ -273,7 +241,7 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
       $('run-frame').value = 0;
       $('run-frame').oninput();
     }
-    if (play && mode === 'cme') clock.seek(clock.now());
+    if (play) clock.seek(clock.now());
     setModelPlaying(play);
   };
   $('cme-inner').onclick = () => { if (domain !== 'inner') void chooseDomain('inner'); };
@@ -293,21 +261,15 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
     outline.visible = mode === 'cme' && cmeMeshes.get(domain)?.visible && $('cme-tracer').checked &&
       (outline.geometry.getAttribute('position')?.count ?? 0) > 0;
   };
-  let exampleFrame = 0;
   $('wind-mode').onchange = async e => {
-    if (mode === 'surf') exampleFrame = Number($('run-frame').value);
     mode = e.currentTarget.value;
     ++generation;
     setModelPlaying(false);
     $('parker-pane').hidden = mode !== 'parker';
-    $('surf-pane').hidden = mode !== 'surf' && mode !== 'cme';
-    $('cme-controls').hidden = mode !== 'cme';
-    $('cme-launch').hidden = mode !== 'cme';
-    $('run-caption').textContent = mode === 'cme' ? 'UTC' : 'Model time';
+    $('cme-pane').hidden = mode !== 'cme';
     guides.visible = mode === 'parker';
     group.visible = mode !== 'off';
     outline.visible = false;
-    if (mesh) mesh.visible = false;
     for (const surface of cmeMeshes.values()) surface.visible = false;
     if (mode === 'cme') {
       // Reopening the event always makes the full archive accessible.
@@ -315,30 +277,26 @@ export function makeWind(T, scene, auKm, onChange, notice, clock) {
       return;
     }
     if (mode === 'parker') drawParker();
-    if (mode === 'surf') {
-      $('run-note').textContent = 'Loading SURF example...';
-      try {
-        if (!meta) {
-          loading ??= prepare();
-          await loading;
-        }
-        if (mode !== 'surf') return;
-        $('run-frame').max = meta.days.length-1;
-        $('run-frame').value = exampleFrame;
-        $('run-play').disabled = false;
-        showExample();
-      } catch (error) {
-        $('run-note').textContent = error.message;
-        loading = null;
-        notice(error.message);
-      }
-    }
     onChange(mode);
   };
   return {
     get mode() { return mode; },
-    get ready() { return !!meta; },
-    get radius() { return mode === 'cme' ? (currentCME()?.meta.r.at(-1) ?? 32) : 2; },
+    get radius() { return currentCME()?.meta.r.at(-1) ?? 32; },
+    get extent() { return visiblePlasma()?.extent ?? 0; },
+    get waiting() { return mode === 'cme' && cmePending; },
+    centre(out) {
+      const active = visiblePlasma();
+      return active ? out.fromArray(active.point).applyQuaternion(group.quaternion) : null;
+    },
+    hit(ray) {
+      const active = visiblePlasma();
+      if (!active) return Infinity;
+      plane.set(hitPoint.set(0,1,0).applyQuaternion(group.quaternion),0);
+      if (!ray.intersectPlane(plane,hitPoint)) return Infinity;
+      const distance = ray.origin.distanceTo(hitPoint);
+      hitPoint.applyQuaternion(inverse.copy(group.quaternion).invert());
+      return active.contains(hitPoint.x,hitPoint.z) ? distance : Infinity;
+    },
     get cmeState() {
       return { domain, frame:cmeFrame, day:cmeDay, playing:modelPlaying,
         frameUtc:currentCME()?.times[cmeFrame] ?? null,

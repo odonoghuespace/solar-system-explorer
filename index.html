@@ -13,7 +13,7 @@
 <body>
   <main id="workspace">
     <div id="scene" aria-label="Interactive solar system" tabindex="0">
-      <div id="labels"></div>
+      <div id="labels"><button id="cme-marker" title="Follow CME" aria-label="Follow CME from the scene" hidden><i data-lucide="crosshair"></i></button></div>
     </div>
     <header class="mast">
       <div class="brand"><i data-lucide="orbit"></i><h1>Solar System Explorer</h1></div>
@@ -48,13 +48,13 @@
     </section>
     <section id="wind" aria-label="Solar wind settings">
       <label for="wind-mode"><i data-lucide="wind"></i> Solar wind</label>
-      <select id="wind-mode" aria-label="Solar wind mode"><option value="off">Off</option><option value="parker">Parker spiral</option><option value="surf">SURF example</option><option value="cme">SURF CME</option></select>
+      <select id="wind-mode" aria-label="Solar wind mode"><option value="off">Off</option><option value="parker">Parker spiral</option><option value="cme">SURF CME</option></select>
       <div id="parker-pane" hidden>
         <label for="wind-speed">Wind speed <output id="speed-value">400 km/s</output></label>
         <input id="wind-speed" aria-label="Wind speed" type="range" min="200" max="900" value="400" step="10">
       </div>
-      <div id="surf-pane" hidden>
-        <div id="cme-controls" hidden>
+      <div id="cme-pane" hidden>
+        <div id="cme-controls">
           <div class="cme-controls-row">
             <div class="segments" role="group" aria-label="CME view">
               <button id="cme-inner" aria-pressed="false" title="Higher-resolution inner 2 AU">2 AU</button>
@@ -62,12 +62,15 @@
             </div>
             <select id="cme-field" aria-label="CME map quantity"><option value="speed">Speed</option><option value="density">Density</option><option value="scaled">Density × r²</option></select>
           </div>
-          <label id="tracer-control"><input id="cme-tracer" type="checkbox" checked> CME boundary</label>
+          <div class="cme-controls-row">
+            <label id="tracer-control"><input id="cme-tracer" type="checkbox" checked> CME boundary</label>
+            <button id="cme-follow" class="icon" title="Follow or release the CME" aria-label="Follow CME" aria-pressed="false" disabled><i data-lucide="focus"></i></button>
+          </div>
         </div>
         <div class="run-row">
           <button id="run-play" class="icon" title="Play or pause the model run" aria-label="Play model run" aria-pressed="false"><i data-lucide="play"></i></button>
-          <label for="run-frame"><span id="run-caption">Model time</span> <output id="run-value"></output></label>
-          <button id="cme-launch" class="icon" title="Jump to the first observation on 11 April 2013" aria-label="Jump to first CME observation" hidden><i data-lucide="rotate-ccw"></i></button>
+          <label for="run-frame">UTC <output id="run-value"></output></label>
+          <button id="cme-launch" class="icon" title="Jump to the first observation on 11 April 2013" aria-label="Jump to first CME observation"><i data-lucide="rotate-ccw"></i></button>
         </div>
         <input id="run-frame" aria-label="SURF run time" type="range" min="0" max="1" value="0">
         <div class="wind-gradient"></div><div class="wind-key"><span id="legend-min">250</span><span id="legend-unit">km/s</span><span id="legend-max">750</span></div>
@@ -103,7 +106,7 @@
     </dl>
     <p>Geometric positions are sourced from <a href="https://ssd.jpl.nasa.gov/sats/ephem/files.html">JPL SPICE ephemerides</a>. Spin and pole orientation use <a href="https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00011.tpc">NAIF PCK00011</a>. Gas-giant longitude is a reference rotation, not a forecast of cloud features.</p>
     <p>Overview exaggerates sizes and local moon separations. True scale preserves distances and radii. Orbit lines trace a sampled orbit around the parent rather than fixed ellipses. The small outer-planet center corrections load with the corresponding moon system.</p>
-    <p>The Parker spiral is an analytic, constant-speed magnetic field guide. The <a href="https://github.com/University-of-Reading-Space-Science/SURF">SURF</a> example uses independent model time. The CME run is tied to <a href="https://ccmc.gsfc.nasa.gov/assessment/topics/SEP/campaign2020/20130411.php">11 April 2013 UTC</a>. It models an observed eruption in an idealised solar wind; the outlined boundary tracks injected plasma, not the shock or the magnetic field.</p>
+    <p>The Parker spiral is an analytic, constant-speed magnetic field guide. The <a href="https://github.com/University-of-Reading-Space-Science/SURF">SURF</a> CME run is tied to <a href="https://ccmc.gsfc.nasa.gov/assessment/topics/SEP/campaign2020/20130411.php">11 April 2013 UTC</a>. It models an observed eruption in an idealised solar wind; the outlined boundary tracks injected plasma, not the shock or the magnetic field.</p>
     <p>Maps: <a href="https://www.solarsystemscope.com/textures/">Solar System Scope (CC BY 4.0)</a>, NASA/JPL/USGS and mission teams. The <a href="./SOURCES.md">source notes</a> list individual maps and numerical checks.</p>
   </dialog>
 </body>

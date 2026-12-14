@@ -16,13 +16,13 @@ catalog of planetary satellites.
   **True scale** uses physical radii and distances. It is normal for unfocused
   moons and planets to be tiny at wide zoom.
 - **Parker spiral** displays a constant radial-wind field guide in the solar
-  equatorial plane. **SURF example** displays the actual result of a run with a
-  synthetic boundary. Its separate clock is elapsed model time.
+  equatorial plane.
 - **SURF CME · 32 AU** models the observed **11 April 2013 CME**. Both playback
   and the main timeline use the same UTC date. The overlay is hidden outside
   the archive. Switch to **2 AU** for a finer run covering the first 12 days.
   Speed, density and the gold plasma outline are model output, not images of
-  the CME. The ambient solar wind is idealised.
+  the CME. Click inside the traced plasma or its centre marker to follow it.
+  The ambient solar wind is idealised.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded
 on demand in five-year packs. Serve the checkout with:

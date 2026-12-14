@@ -150,19 +150,13 @@ def main():
         page.locator("#wind-speed").fill("780")
         page.wait_for_timeout(250)
         assert canvas_pixels(page) != snapshot
-        page.locator("#wind-mode").select_option("surf")
-        wait(page,"solarQA.state().surf && solarQA.state().wind==='surf'")
-        page.wait_for_timeout(250)
-        old = canvas_pixels(page,90)
-        page.locator("#run-frame").fill("64")
-        page.wait_for_timeout(250)
-        assert canvas_pixels(page,90) != old
-        capture(page,args.out,"surf")
+        assert page.locator("#wind-mode option").evaluate_all("opts => opts.map(o => o.value)") == ["off", "parker", "cme"]
         page.locator("#wind-mode").select_option("cme")
         wait(page,"solarQA.state().wind==='cme' && solarQA.state().cme.visible")
         first_utc = int(datetime.fromisoformat("2013-04-11T07:24:00+00:00").timestamp()*1000)
         assert state(page)["time"] == first_utc
         assert state(page)["cme"]["traceVertices"] == 0
+        assert page.get_by_role("button",name="Follow CME",exact=True).is_disabled()
         assert state(page)["cme"]["domain"] == "outer"
         assert float(page.locator("#run-frame").get_attribute("max")) > 280
         page.locator("#run-frame").fill("140")
@@ -179,6 +173,26 @@ def main():
         wait(page,"solarQA.state().cme.traceVertices===0")
         page.get_by_role("checkbox",name="CME boundary").check()
         wait(page,"solarQA.state().cme.traceVertices>0")
+        marker = page.get_by_role("button",name="Follow CME from the scene")
+        marker.wait_for(state="visible")
+        rect = marker.bounding_box()
+        # Hit the actual 3D plasma through the canvas, not just the button.
+        marker.evaluate("el => el.style.pointerEvents = 'none'")
+        page.mouse.click(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+        marker.evaluate("el => el.style.pointerEvents = ''")
+        wait(page,"solarQA.state().selected==='cme'")
+        follow_before = state(page)
+        assert follow_before["target"] == follow_before["cme"]["centre"]
+        page.locator("#run-frame").fill("146")
+        wait(page,"solarQA.state().cme.frame===146 && solarQA.state().target[0]===solarQA.state().cme.centre?.[0]")
+        follow_after = state(page)
+        assert follow_before["target"] != follow_after["target"]
+        for before, after in zip(follow_before["camera"],follow_after["camera"]):
+            assert isinstance(after, (int,float))
+        for i in range(3):
+            assert abs((follow_before["camera"][i]-follow_before["target"][i]) -
+                       (follow_after["camera"][i]-follow_after["target"][i])) < 1e-6
+        capture(page,args.out,"cme-follow")
         page.locator("#cme-inner").click()
         wait(page,"solarQA.state().cme.domain==='inner' && !solarQA.state().cme.visible && "
              "document.querySelector('#run-note').textContent.includes('Outside this run')")
@@ -186,6 +200,7 @@ def main():
         wait(page,f"solarQA.state().time==={first_utc} && solarQA.state().cme.visible")
         set_date(page,"2013-04-13","22:15")
         wait(page,"solarQA.state().cme.traceVertices>0")
+        assert state(page)["selected"] == "cme"
         page.locator("#cme-field").select_option("density")
         wait(page,"document.querySelector('#legend-unit').textContent.includes('protons')")
         before = state(page)["cme"]["frame"]
@@ -195,12 +210,13 @@ def main():
         capture(page,args.out,"cme-inner")
         set_date(page,"2013-04-10","12:00")
         wait(page,"!solarQA.state().cme.visible && solarQA.state().cme.traceVertices===0")
+        assert marker.is_hidden()
         set_date(page,"2013-04-12","12:00")
         wait(page,"solarQA.state().cme.visible && solarQA.state().cme.traceVertices>0")
         set_date(page,"2026-12-14","12:00")
         wait(page,"!solarQA.state().cme.visible && solarQA.state().cme.traceVertices===0")
-        page.locator("#wind-mode").select_option("surf")
-        wait(page,"solarQA.state().wind==='surf' && document.querySelector('#legend-unit').textContent==='km/s'")
+        page.locator("#wind-mode").select_option("parker")
+        wait(page,"solarQA.state().wind==='parker' && solarQA.state().selected===0")
         mobile = browser.new_page(viewport={"width":390,"height":844}, has_touch=True, is_mobile=True, device_scale_factor=1)
         mobile.on("pageerror", lambda error: failures.append(str(error)))
         mobile.on("response", lambda r: failures.append(f"{r.status} {r.url}") if r.status >= 400 else None)
@@ -220,11 +236,13 @@ def main():
         mobile.locator("#run-frame").fill("12")
         wait(mobile,"solarQA.state().cme.traceVertices>0")
         assert mobile.locator("#cme-field").is_visible()
+        mobile.get_by_role("button",name="Follow CME",exact=True).tap()
+        wait(mobile,"solarQA.state().selected==='cme' && solarQA.state().cme.centre!==null")
         canvas_pixels(mobile,95)
         capture(mobile,args.out,"mobile-cme")
         assert not failures, failures
         browser.close()
-    print("Desktop/mobile WebGL pixels, ephemerides, controls, SURF and both CME domains passed.")
+    print("Desktop/mobile WebGL, ephemerides, both CME domains, and CME camera tracking passed.")
 
 
 if __name__ == "__main__":
