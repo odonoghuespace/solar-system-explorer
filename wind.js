@@ -18,7 +18,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     guides.add(line);
   }
   let mode = 'off', oldSpeed, plasma = null;
-  let domain = 'outer', generation = 0, cmeFrame = -1, modelPlaying = false, tickAt = 0;
+  let domain = 'outer', generation = 0, cmeFrame = -1, modelPlaying = false;
   let cmeDay = null, requestedFrame = -1, cmePending = false;
   const cmeRuns = new Map();
   const cmeMeshes = new Map();
@@ -132,15 +132,20 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     const token = ++generation;
     requestedFrame = k;
     cmePending = true;
+    let rendered = false;
     try {
       const frame = await run.frame(k);
-      if (token === generation && mode === 'cme') showCME(run,frame,k);
+      if (token === generation && mode === 'cme') {
+        showCME(run,frame,k);
+        rendered = true;
+      }
     } catch (error) {
       if (token === generation) $('run-note').textContent = error.message;
     } finally {
       if (token === generation) {
         requestedFrame = -1;
         cmePending = false;
+        if (rendered) syncCME(clock.now());
       }
     }
   }
@@ -151,9 +156,9 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     const k = frameAtUtc(run.times, ms);
     const inRange = k >= 0;
     $('run-frame').value = inRange ? k : ms < run.first ? 0 : run.times.length-1;
-    $('run-play').disabled = !inRange;
+    $('run-play').disabled = false;
     $('run-value').textContent = inRange ? utc.format(ms) : '';
-    $('run-note').textContent = !inRange ? 'Outside this run. Jump to 11 Apr 2013 or switch range.'
+    $('run-note').textContent = !inRange ? 'Outside this run. Play from 11 Apr 2013.'
       : ms < run.boundary ? 'First seen 07:24 UTC. Model starts at 0.1 AU at 11:54 UTC.'
       : 'Observed CME · 743 km/s · 48° half-width';
     if (!inRange) {
@@ -161,27 +166,30 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       cmePending = false;
       requestedFrame = cmeFrame = -1;
       cmeDay = null;
-      setModelPlaying(false);
       cmeMeshes.get(domain).visible = false;
       outline.visible = false;
-    } else if (k !== cmeFrame && k !== requestedFrame) {
-      if (Math.abs(k-cmeFrame) > 1) {
-        cmeMeshes.get(domain).visible = false;
-        outline.visible = false;
-        cmeFrame = -1;
-        cmeDay = null;
+    } else {
+      // Don't continually cancel frame reads at fast playback rates. A seek
+      // while paused or a loop back to the start invalidates stale frames.
+      const seek = modelPlaying ? k < Math.max(cmeFrame,requestedFrame)
+        : (requestedFrame >= 0 ? k !== requestedFrame : Math.abs(k-cmeFrame) > 1);
+      if (seek) {
+        ++generation;
+        requestedFrame = -1;
+        cmePending = false;
+        if (k !== cmeFrame) {
+          cmeMeshes.get(domain).visible = false;
+          outline.visible = false;
+          cmeFrame = -1;
+          cmeDay = null;
+        }
       }
-      void drawCME(k);
-    } else if (k === cmeFrame && cmePending && k !== requestedFrame) {
-      ++generation;
-      cmePending = false;
-      requestedFrame = -1;
+      if (k !== cmeFrame && !cmePending) void drawCME(k);
     }
   }
 
   function setModelPlaying(play) {
     modelPlaying = play;
-    tickAt = 0;
     $('run-play').setAttribute('aria-pressed',String(play));
     $('run-play').setAttribute('aria-label',play ? 'Pause model run' : 'Play model run');
     $('run-play').innerHTML = `<i data-lucide="${play ? 'pause' : 'play'}"></i>`;
@@ -189,9 +197,9 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   }
 
   async function chooseDomain(next, enterEvent=false) {
+    clock.pause();
     domain = next;
     const token = ++generation;
-    setModelPlaying(false);
     cmePending = true;
     cmeFrame = requestedFrame = -1;
     cmeDay = null;
@@ -232,24 +240,19 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   $('run-frame').oninput = () => {
     if (mode === 'cme') {
       const run = currentCME();
-      if (run) clock.seek(run.times[Number($('run-frame').value)]);
+      if (run) {
+        clock.pause();
+        clock.seek(run.times[Number($('run-frame').value)]);
+      }
     }
   };
-  $('run-play').onclick = () => {
-    const play = !modelPlaying;
-    if (!modelPlaying && $('run-frame').value === $('run-frame').max) {
-      $('run-frame').value = 0;
-      $('run-frame').oninput();
-    }
-    if (play) clock.seek(clock.now());
-    setModelPlaying(play);
-  };
+  $('run-play').onclick = clock.toggle;
   $('cme-inner').onclick = () => { if (domain !== 'inner') void chooseDomain('inner'); };
   $('cme-outer').onclick = () => { if (domain !== 'outer') void chooseDomain('outer'); };
   $('cme-launch').onclick = () => {
     const run = currentCME();
     if (!run) return;
-    setModelPlaying(false);
+    clock.pause();
     clock.seek(run.first);
   };
   $('cme-field').onchange = () => {
@@ -262,9 +265,9 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       (outline.geometry.getAttribute('position')?.count ?? 0) > 0;
   };
   $('wind-mode').onchange = async e => {
+    if (mode === 'cme') clock.pause();
     mode = e.currentTarget.value;
     ++generation;
-    setModelPlaying(false);
     $('parker-pane').hidden = mode !== 'parker';
     $('cme-pane').hidden = mode !== 'cme';
     guides.visible = mode === 'parker';
@@ -304,14 +307,10 @@ export function makeWind(T, scene, auKm, onChange, clock) {
         visible:mode === 'cme' && !!cmeMeshes.get(domain)?.visible,
         traceVertices:outline.visible ? outline.geometry.getAttribute('position').count : 0 };
     },
-    stop() { if (modelPlaying) setModelPlaying(false); },
-    tick(now) {
-      if (!modelPlaying || (mode === 'cme' && cmePending) || now < tickAt) return;
-      tickAt = now + (mode === 'cme' && domain === 'inner' ? 78 : 48);
-      const k = Number($('run-frame').value);
-      if (k >= Number($('run-frame').max)) {setModelPlaying(false); return;}
-      $('run-frame').value = k+1;
-      $('run-frame').oninput();
+    setPlaying: setModelPlaying,
+    get playbackRange() {
+      const run = mode === 'cme' ? currentCME() : null;
+      return run && {first:run.first,last:run.times.at(-1)};
     },
     update(ms, sun) {
       if (mode === 'off' || !sun) return;

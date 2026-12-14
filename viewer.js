@@ -1,6 +1,6 @@
 import * as T from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
-import { DAY, DEG, START, END, clamp, epochSeconds, attitude, toWorld,
+import { DAY, DEG, START, END, clamp, wrap, epochSeconds, attitude, toWorld,
   chunkYear, loadPack, packPosition, orbitalBounds, parkerAzimuth } from './ephemeris.js';
 import { makeWind } from './wind.js';
 
@@ -113,8 +113,10 @@ function requestPack(system, year) {
   }).finally(() => pending.delete(key)));
 }
 
-function setTime(ms) {
+function setTime(ms, fromPlayback = false) {
   if (!Number.isFinite(ms)) return;
+  const range = wind?.playbackRange;
+  if (!fromPlayback && playing && range && (ms < range.first || ms > range.last)) setPlaying(false);
   time = clamp(ms, START, END);
   timeUI();
   const year = chunkYear(time);
@@ -493,21 +495,6 @@ function labels() {
   const outside = [...document.querySelectorAll('#catalog, #scene-controls, #wind, #inspector, #timeline')]
     .filter(el => el.offsetWidth).map(el => el.getBoundingClientRect());
   const used = [];
-  const marker = $('cme-marker');
-  marker.hidden = true;
-  if (wind.centre(cmePoint)) {
-    xy.copy(cmePoint).project(camera);
-    const x = (xy.x*.5+.5)*width, y = (1-xy.y)*.5*height;
-    const box = {left:x-12, right:x+12, top:y-12, bottom:y+12};
-    if (xy.z > -1 && xy.z < 1 && x > 12 && x < width-12 && y > 12 && y < height-12 &&
-        !outside.some(b => box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top)) {
-      marker.hidden = false;
-      marker.style.left = `${x}px`;
-      marker.style.top = `${y}px`;
-      marker.setAttribute('aria-current',String(selected === CME));
-      used.push(box);
-    }
-  }
   const focus = views.get(selected);
   const focusPoint = focus?.world.clone().project(camera);
   const focusX = focusPoint && (focusPoint.x*.5+.5)*width;
@@ -563,14 +550,20 @@ function navigate(key, shift) {
   controls.update();
 }
 
-function playToggle() {
-  if (!playing) wind.stop();
-  playing = !playing;
+function setPlaying(value) {
+  if (playing === value) return;
+  const range = wind.playbackRange;
+  if (value && wind.mode === CME && !range) return;
+  if (value && range && (time < range.first || time >= range.last)) setTime(range.first);
+  playing = value;
   $('play').setAttribute('aria-pressed', String(playing));
   $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
   $('play').innerHTML = `<i data-lucide="${playing ? 'pause' : 'play'}"></i>`;
+  wind.setPlaying(playing);
   refreshIcons();
 }
+
+function playToggle() { setPlaying(!playing); }
 
 function bind() {
   $('search').addEventListener('input', catalogUI);
@@ -590,7 +583,6 @@ function bind() {
   $('system').onclick = () => choose(0);
   $('recenter').onclick = () => frameCamera();
   $('cme-follow').onclick = () => choose(selected === CME ? 0 : CME);
-  $('cme-marker').onclick = () => choose(CME);
   $('frame-moons').onclick = () => {
     const system = activeSystem();
     if (!bodies.get(system)?.moons.length) return;
@@ -679,10 +671,9 @@ async function main() {
     stamp = null;
   }, {
     now: () => time,
-    seek(ms) {
-      if (playing) playToggle();
-      setTime(ms);
-    },
+    seek: setTime,
+    pause: () => setPlaying(false),
+    toggle: playToggle,
     earthAt(ms) {
       return toWorld(packPosition(planets, 399, epochSeconds(ms, catalog.leap)));
     },
@@ -699,15 +690,17 @@ async function main() {
   choose(catalog.bodies.find(b => b.name.toLowerCase() === (query.get('body')||'').toLowerCase())?.id ?? 0);
   let past = performance.now(), readoutAt = 0;
   function animate(now) {
-    const dt = Math.min(.08, (now-past)/1000);
+    const dt = Math.min(.25, (now-past)/1000);
     past = now;
     if (playing) {
-      time = clamp(time + Number($('rate').value)*DAY*1000*dt, START, END);
-      if (now > readoutAt) { setTime(time); readoutAt = now+140; }
-      if (time >= END) playToggle();
+      const next = time + Number($('rate').value)*DAY*1000*dt;
+      const range = wind.playbackRange;
+      const looped = range && next >= range.last;
+      time = looped ? range.first + wrap(next-range.first, range.last-range.first) : clamp(next, START, END);
+      if (looped || now > readoutAt) { setTime(time,true); readoutAt = now+140; }
+      if (!range && time >= END) setPlaying(false);
     }
     updateState();
-    wind.tick(now);
     followCME();
     controls.update();
     stars.position.copy(camera.position);
@@ -716,6 +709,11 @@ async function main() {
     requestAnimationFrame(animate);
   }
   if (query.has('qa')) window.solarQA = {
+    cmeScreen() {
+      const point = wind.centre(cmePoint)?.project(camera);
+      const box = dom.getBoundingClientRect();
+      return point && [box.left+(point.x*.5+.5)*box.width,box.top+(1-point.y)*.5*box.height];
+    },
     state: () => ({time, renderedTime, selected, overview, target:target.toArray(), camera:camera.position.toArray(),
       controlsTarget:controls.target.toArray(), count:views.size, orbitsOn, axesOn, playing,
       renderer:renderer.info.render, wind:wind.mode,

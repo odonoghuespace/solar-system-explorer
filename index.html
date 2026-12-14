@@ -13,7 +13,7 @@
 <body>
   <main id="workspace">
     <div id="scene" aria-label="Interactive solar system" tabindex="0">
-      <div id="labels"><button id="cme-marker" title="Follow CME" aria-label="Follow CME from the scene" hidden><i data-lucide="crosshair"></i></button></div>
+      <div id="labels"></div>
     </div>
     <header class="mast">
       <div class="brand"><i data-lucide="orbit"></i><h1>Solar System Explorer</h1></div>
@@ -84,7 +84,7 @@
           <button id="play" class="icon play" aria-label="Play" aria-pressed="false" title="Play or pause"><i data-lucide="play"></i></button>
           <button id="next" class="icon" aria-label="Next time step" title="Next time step"><i data-lucide="skip-forward"></i></button>
           <select id="rate" aria-label="Simulation speed" title="Simulated time per second">
-            <option value="0.0416666667">1 hr/s</option><option value="1">1 day/s</option><option value="7">7 days/s</option><option value="30" selected>30 days/s</option><option value="365.25">1 year/s</option>
+            <option value="0.0416666667">1 hr/s</option><option value="1">1 day/s</option><option value="7" selected>7 days/s</option><option value="30">30 days/s</option><option value="365.25">1 year/s</option>
           </select>
         </div>
         <output id="date-label" aria-live="off"></output>

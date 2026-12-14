@@ -136,6 +136,7 @@ def main():
         page.locator("#search").fill("")
         page.locator("#system").click()
         set_date(page,"2026-12-14")
+        assert page.locator("#rate").input_value() == "7"
         page.locator("#rate").select_option("1")
         page.locator("#scene").focus()
         page.keyboard.press("Space")
@@ -173,13 +174,9 @@ def main():
         wait(page,"solarQA.state().cme.traceVertices===0")
         page.get_by_role("checkbox",name="CME boundary").check()
         wait(page,"solarQA.state().cme.traceVertices>0")
-        marker = page.get_by_role("button",name="Follow CME from the scene")
-        marker.wait_for(state="visible")
-        rect = marker.bounding_box()
-        # Hit the actual 3D plasma through the canvas, not just the button.
-        marker.evaluate("el => el.style.pointerEvents = 'none'")
-        page.mouse.click(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
-        marker.evaluate("el => el.style.pointerEvents = ''")
+        assert page.locator("#cme-marker").count() == 0
+        x, y = page.evaluate("solarQA.cmeScreen()")
+        page.mouse.click(x,y)
         wait(page,"solarQA.state().selected==='cme'")
         follow_before = state(page)
         assert follow_before["target"] == follow_before["cme"]["centre"]
@@ -210,11 +207,25 @@ def main():
         capture(page,args.out,"cme-inner")
         set_date(page,"2013-04-10","12:00")
         wait(page,"!solarQA.state().cme.visible && solarQA.state().cme.traceVertices===0")
-        assert marker.is_hidden()
         set_date(page,"2013-04-12","12:00")
         wait(page,"solarQA.state().cme.visible && solarQA.state().cme.traceVertices>0")
         set_date(page,"2026-12-14","12:00")
         wait(page,"!solarQA.state().cme.visible && solarQA.state().cme.traceVertices===0")
+        page.locator("#rate").select_option("7")
+        page.get_by_role("button",name="Play model run").click()
+        wait(page,"solarQA.state().playing && solarQA.state().cme.playing && "
+             "solarQA.state().time >= solarQA.state().cme.first && solarQA.state().time < solarQA.state().cme.last")
+        page.get_by_role("button",name="Pause model run").click()
+        run_frame = page.locator("#run-frame")
+        run_frame.fill(str(int(run_frame.get_attribute("max"))-2))
+        wait(page,"solarQA.state().cme.last - solarQA.state().time < 86400000")
+        page.get_by_role("button",name="Play",exact=True).click()
+        wait(page,"solarQA.state().playing && solarQA.state().cme.playing && "
+             "solarQA.state().time < solarQA.state().cme.first + 86400000")
+        page.get_by_role("button",name="Pause",exact=True).click()
+        stopped = state(page)["time"]
+        page.wait_for_timeout(250)
+        assert state(page)["time"] == stopped
         page.locator("#wind-mode").select_option("parker")
         wait(page,"solarQA.state().wind==='parker' && solarQA.state().selected===0")
         mobile = browser.new_page(viewport={"width":390,"height":844}, has_touch=True, is_mobile=True, device_scale_factor=1)

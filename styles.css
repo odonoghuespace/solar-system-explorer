@@ -17,8 +17,6 @@ body { margin: 0; }
 #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
 .world-label { position: absolute; transform: translate(-50%, -50%); padding: 4px 6px; border: 0; background: transparent; color: var(--tint); font-size: .8rem; text-shadow: 0 1px 4px #000, 0 0 6px #000; pointer-events: auto; white-space: nowrap; }
 .world-label:hover, .world-label[aria-current="true"] { color: white; background: #1b2532; }
-#cme-marker:not([hidden]) { position: absolute; display: grid; place-items: center; transform: translate(-50%,-50%); pointer-events: auto; padding: 0; width: 26px; min-height: 26px; color: #ffdfaa; background: #11151dce; border-color: #826a48; border-radius: 50%; }
-#cme-marker:hover, #cme-marker[aria-current="true"] { color: #fff; border-color: #ffdfaa; background: #554330; }
 .mast { position: absolute; top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; z-index: 3; }
 .mast button { pointer-events: auto; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 7px 11px; background: #11151dcc; border-radius: 6px; }
