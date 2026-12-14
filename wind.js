@@ -1,5 +1,5 @@
 import { DAY, parkerAzimuth, wrap } from './ephemeris.js';
-import { openCME, frameAtUtc, metric, tracerSegments, tracerTarget } from './surf-cme.js';
+import { openCME, frameAtUtc, metric, tracerSegments, tracerTarget, interpolateTracers, radialMotion } from './surf-cme.js';
 
 export function makeWind(T, scene, auKm, onChange, clock) {
   const $ = id => document.getElementById(id);
@@ -31,6 +31,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   let mode = 'off', oldSpeed, plasma = null;
   let domain = 'outer', generation = 0, cmeFrame = -1, modelPlaying = false;
   let cmeDay = null, requestedFrame = -1, failedFrame = -1, cmePending = false;
+  let samplePair = null, paintedFraction = NaN, paintedField;
   let parkerTime = 0, parkerPhase = 0, parkerTravel = 0, parkerEpoch;
   const cmeRuns = new Map();
   const cmeMeshes = new Map();
@@ -43,6 +44,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   outline.renderOrder = 1;
   group.add(outline);
   const colors = ['#19375a','#238c9a','#85c085','#f5c36b'].map(x => new T.Color(x));
+  const archiveSpeed = {min:250,max:1400,labels:['250','km/s','1,400']};
   const color = new T.Color();
   const north = new T.Vector3(), anchor = new T.Vector3(), west = new T.Vector3();
   const cmeBasis = new T.Matrix4();
@@ -122,36 +124,65 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     for (const [id, value] of [['legend-min',min],['legend-unit',unit],['legend-max',max]]) $(id).textContent=value;
   }
 
-  function showCME(run, frame, k) {
+  function showCME(run, frame, k, next=frame, fraction=0) {
     const {meta:m} = run;
-    const field = $('cme-field').value, range = metric[field];
+    const field = $('cme-field').value, range = run.history ? archiveSpeed : metric[field];
     writeLegend(range.labels);
     const surface = cmeMeshes.get(m.domain);
     const c = surface.geometry.getAttribute('color');
     const ni = m.r.length, nj = m.lon.length;
-    for (let i = 0; i < ni; i++) {
-      const compensation = field === 'scaled' ? 2*Math.log10(m.r[i]) : 0;
-      for (let j = 0; j <= nj; j++) {
-        const offset = i*nj+j%nj;
-        const value = field === 'speed' ? frame.speed[offset]
-          : m.densityLogZero + frame.density[offset]*m.densityLogStep + compensation;
+    const speed = field === 'speed', a = speed ? frame.speed : frame.density, b = speed ? next.speed : next.density;
+    const step = (m.r.at(-1)-m.r[0])/(ni-1);
+    const interpolate = (values, row, j) => {
+      const x = Math.min(ni-1,Math.max(0,row)), lo = Math.floor(x);
+      const v = values[lo*nj+j];
+      return lo+1 < ni ? v+(values[(lo+1)*nj+j]-v)*(x-lo) : v;
+    };
+    for (let j = 0; j <= nj; j++) {
+      const col = j%nj;
+      const motion = run.history && fraction > 0 ? radialMotion(frame,next,m.r,col) : null;
+      for (let i = 0; i < ni; i++) {
+        const r = m.r[i];
+        const compensation = field === 'scaled' ? 2*Math.log10(r) : 0;
+        const offset = i*nj+col;
+        let sample = a[offset];
+        if (fraction > 0) {
+          if (motion) {
+            const dr = motion.frontB-motion.frontA;
+            const front = motion.frontA+dr*fraction;
+            const shift = dr/step * Math.max(0,1-Math.abs(r-front)/Math.max(.5,2*dr));
+            sample = (1-fraction)*interpolate(a,i-shift*fraction,col) + fraction*interpolate(b,i+shift*(1-fraction),col);
+          } else sample += (b[offset]-sample)*fraction;
+        }
+        const value = speed ? run.history ? 10**(m.speedLogZero+sample*m.speedLogStep) : sample
+          : m.densityLogZero + sample*m.densityLogStep + compensation;
         const v = colorAt(value,range.min,range.max);
         c.setXYZ(i*(nj+1)+j,v.r,v.g,v.b);
       }
     }
     c.needsUpdate = true;
     surface.visible = true;
-    const positions = tracerSegments(frame.tracer,m);
+    const trace = run.history ? interpolateTracers(frame,next,fraction) : frame;
+    const event = run.history ? highlightedEvent(run) : m.cme;
+    const traceMeta = event ? {...m,cme:event} : null;
+    const positions = traceMeta ? tracerSegments(trace.tracer,traceMeta) : new Float32Array();
     outline.geometry.dispose();
     outline.geometry = new T.BufferGeometry();
     outline.geometry.setAttribute('position',new T.BufferAttribute(positions,3));
     outline.visible = $('cme-tracer').checked && positions.length > 0;
-    plasma = tracerTarget(frame.tracer,m);
+    plasma = traceMeta ? tracerTarget(trace.tracer,traceMeta) : null;
     cmeFrame = k;
     cmeDay = m.days[k];
   }
 
   function currentCME() { return cmeCache.get(domain); }
+
+  function highlightedEvent(run) {
+    if (!run?.history || !samplePair) return null;
+    const sample = paintedFraction < .5 ? samplePair.frame : samplePair.next;
+    const event = run.meta.events[sample.event];
+    return event && clock.now() >= Date.parse(event.injection) ? event : null;
+  }
 
   function visiblePlasma() {
     return mode === 'cme' && cmeMeshes.get(domain)?.visible ? plasma : null;
@@ -164,9 +195,16 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     requestedFrame = k;
     cmePending = true;
     try {
-      const frame = await run.frame(k);
+      const [frame,next] = run.history ? await Promise.all([run.frame(k),run.frame(Math.min(k+1,run.times.length-1))])
+        : [await run.frame(k),null];
       const wanted = frameAtUtc(run.times,clock.now());
-      if (token === generation && mode === 'cme' && wanted >= 0 && (modelPlaying || k === wanted)) showCME(run,frame,k);
+      if (token === generation && mode === 'cme' && wanted >= 0 && (modelPlaying || k === wanted)) {
+        if (run.history) {
+          samplePair = {frame,next,k};
+          paintedFraction = NaN;
+          paintHistory(run,clock.now());
+        } else showCME(run,frame,k);
+      }
     } catch (error) {
       if (token === generation) failedFrame = k;
     } finally {
@@ -178,28 +216,47 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     }
   }
 
+  function paintHistory(run,ms) {
+    if (!samplePair) return;
+    const {frame,next,k} = samplePair;
+    const delta = (run.times[k+1] ?? run.times[k])-run.times[k];
+    const fraction = delta ? Math.min(1,Math.max(0,(ms-run.times[k])/delta)) : 0;
+    const field = $('cme-field').value;
+    if (Math.abs(paintedFraction-fraction) < .012 && paintedField === field) return;
+    paintedFraction = fraction;
+    paintedField = field;
+    showCME(run,frame,k,next,fraction);
+  }
+
   function syncCME(ms) {
     const run = currentCME();
     if (!run) return;
-    const k = frameAtUtc(run.times, ms);
+    const k = ms >= run.first && ms <= run.last ? frameAtUtc(run.times, ms) : -1;
     const inRange = k >= 0;
     $('run-frame').value = inRange ? k : ms < run.first ? 0 : run.times.length-1;
     $('run-play').disabled = false;
     $('run-value').textContent = inRange ? utc.format(ms) : '';
     if (k !== failedFrame) failedFrame = -1;
-    const note = !inRange ? 'Outside this run. Play from 11 Apr 2013.'
+    const event = highlightedEvent(run);
+    const note = !inRange ? run.history ? `Outside ${domain.slice(-4)}. Play from January.` : 'Outside this run. Play from 11 Apr 2013.'
       : k === failedFrame && k >= 0 ? 'Frame unavailable. Move the slider to retry.'
+      : run.history ? event ? `${event.first.slice(0,10)} · ${event.method}` : `${run.meta.count} catalogued inputs · modelled wind`
       : ms < run.boundary ? 'First seen 07:24 UTC. Model starts at 0.1 AU at 11:54 UTC.'
       : 'Observed CME · 743 km/s · 48° half-width';
     $('run-note').textContent = note;
+    const source = $('archive-source');
+    source.hidden = !inRange || !event;
+    if (!source.hidden) source.href = event.source;
     if (!inRange) {
       if (cmePending || cmeFrame !== -1) ++generation;
       cmePending = false;
       requestedFrame = cmeFrame = -1;
       cmeDay = null;
+      samplePair = null;
       cmeMeshes.get(domain).visible = false;
       outline.visible = false;
     } else {
+      if (run.history) paintHistory(run,ms);
       // Leave the current map and outline in place until the new frame is
       // ready. Only invalidate stale reads, not the displayed geometry.
       const seek = cmePending && (modelPlaying ? k < requestedFrame : k !== requestedFrame);
@@ -226,14 +283,22 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     const token = ++generation;
     cmePending = true;
     cmeFrame = requestedFrame = failedFrame = -1;
+    samplePair = null;
     cmeDay = null;
     $('run-frame').disabled = true;
     $('run-play').disabled = true;
     $('cme-launch').disabled = true;
     $('cme-inner').setAttribute('aria-pressed',String(domain==='inner'));
-    $('cme-outer').setAttribute('aria-pressed',String(domain==='outer'));
+    $('cme-outer').setAttribute('aria-pressed',String(domain!=='inner'));
+    const historical = next.startsWith('history-');
+    $('cme-inner').disabled = historical;
+    for (const option of $('cme-field').options) option.disabled = historical && option.value !== 'speed';
+    if (historical) $('cme-field').value = 'speed';
+    $('cme-launch').title = historical ? 'Jump to the start of this year' : 'Jump to the first observation on 11 April 2013';
+    $('cme-launch').setAttribute('aria-label',historical ? 'Jump to start of year' : 'Jump to first CME observation');
     $('run-value').textContent = '';
     $('run-note').textContent = 'Loading CME run...';
+    $('archive-source').hidden = true;
     outline.visible = false;
     for (const surface of cmeMeshes.values()) surface.visible = false;
     try {
@@ -245,10 +310,22 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       if (token !== generation || mode !== 'cme') return;
       cmeCache.set(next,run);
       if (!cmeMeshes.has(next)) cmeMeshes.set(next,makeMesh(run.meta));
+      if (historical && cmeCache.size > 4) {
+        const old = [...cmeCache.keys()].find(k => k.startsWith('history-') && k !== next);
+        const surface = cmeMeshes.get(old);
+        if (surface) {
+          group.remove(surface);
+          surface.geometry.dispose();
+          surface.material.dispose();
+          cmeMeshes.delete(old);
+          cmeCache.delete(old);
+          cmeRuns.delete(old);
+        }
+      }
       $('run-frame').max = run.meta.days.length-1;
       $('run-frame').disabled = false;
       $('cme-launch').disabled = false;
-      if (enterEvent && frameAtUtc(run.times,clock.now()) < 0) clock.seek(run.first);
+      if (enterEvent && (clock.now() < run.first || clock.now() > run.last)) clock.seek(run.first);
       cmePending = false;
       syncCME(clock.now());
       onChange('cme', enterEvent);
@@ -266,13 +343,24 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       const run = currentCME();
       if (run) {
         clock.pause();
-        clock.seek(run.times[Number($('run-frame').value)]);
+        clock.seek(Math.max(run.first,Math.min(run.last,run.times[Number($('run-frame').value)])));
       }
     }
   };
   $('run-play').onclick = clock.toggle;
   $('cme-inner').onclick = () => { if (domain !== 'inner') void chooseDomain('inner'); };
-  $('cme-outer').onclick = () => { if (domain !== 'outer') void chooseDomain('outer'); };
+  $('cme-outer').onclick = () => { if (domain === 'inner') void chooseDomain('outer'); };
+  const archive = $('cme-archive');
+  let archiveIndex;
+  function prepareArchive() {
+    archiveIndex ??= fetch('./data/surf-history/index.json').then(r => {
+      if (!r.ok) throw new Error('Archive index unavailable.');
+      return r.json();
+    }).then(({years}) => {
+      for (const year of years.toReversed()) archive.add(new Option(String(year),`history-${year}`));
+    }).catch(() => { archiveIndex = null; });
+  }
+  archive.onchange = () => void chooseDomain(archive.value,true);
   $('cme-launch').onclick = () => {
     const run = currentCME();
     if (!run) return;
@@ -282,7 +370,8 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   $('cme-field').onchange = () => {
     const run = currentCME();
     const k = run ? frameAtUtc(run.times,clock.now()) : -1;
-    if (k >= 0) void drawCME(k);
+    if (run?.history && samplePair) paintHistory(run,clock.now());
+    else if (k >= 0) void drawCME(k);
   };
   $('cme-tracer').onchange = () => {
     outline.visible = mode === 'cme' && cmeMeshes.get(domain)?.visible && $('cme-tracer').checked &&
@@ -299,8 +388,8 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     outline.visible = false;
     for (const surface of cmeMeshes.values()) surface.visible = false;
     if (mode === 'cme') {
-      // Reopening the event always makes the full archive accessible.
-      await chooseDomain('outer',true);
+      prepareArchive();
+      await chooseDomain(archive.value,true);
       return;
     }
     if (mode === 'parker') {
@@ -316,6 +405,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     get radius() { return currentCME()?.meta.r.at(-1) ?? 32; },
     get extent() { return visiblePlasma()?.extent ?? 0; },
     get waiting() { return mode === 'cme' && cmePending; },
+    get selectedEvent() { return highlightedEvent(currentCME()); },
     centre(out) {
       const active = visiblePlasma();
       return active ? out.fromArray(active.point).applyQuaternion(group.quaternion) : null;
@@ -332,14 +422,15 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     get cmeState() {
       return { domain, frame:cmeFrame, day:cmeDay, playing:modelPlaying,
         frameUtc:currentCME()?.times[cmeFrame] ?? null,
-        first:currentCME()?.first ?? null, last:currentCME()?.times.at(-1) ?? null,
+        first:currentCME()?.first ?? null, last:currentCME()?.last ?? null,
+        fraction:Number.isFinite(paintedFraction) ? paintedFraction : null,
         visible:mode === 'cme' && !!cmeMeshes.get(domain)?.visible,
         traceVertices:outline.visible ? outline.geometry.getAttribute('position').count : 0 };
     },
     setPlaying: setModelPlaying,
     get playbackRange() {
       const run = mode === 'cme' ? currentCME() : null;
-      return run && {first:run.first,last:run.times.at(-1)};
+      return run && {first:run.first,last:run.last};
     },
     update(ms, sun) {
       if (mode === 'off' || !sun) return;
@@ -347,7 +438,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       const run = mode === 'cme' ? currentCME() : null;
       if (run) {
         // SURF's sidereal longitude zero is the initial Sun-Earth line.
-        anchor.fromArray(clock.earthAt(run.first)).projectOnPlane(north).normalize();
+        anchor.fromArray(clock.earthAt(run.history ? Date.parse(run.meta.orientationUtc) : run.first)).projectOnPlane(north).normalize();
         west.crossVectors(anchor,north);
         group.quaternion.setFromRotationMatrix(cmeBasis.makeBasis(anchor,north,west));
         syncCME(ms);

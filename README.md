@@ -25,6 +25,10 @@ catalog of planetary satellites.
   the CME. Click inside the traced plasma to follow it. Play loops the
   selected CME window at the main timeline speed (7 days/s by default).
   The ambient solar wind is idealised.
+- The **Run** menu under **SURF CME** also has annual **2000–2026** speed replays.
+  These use published eruption inputs where available, and interpolate between
+  compressed snapshots at playback time. The label and source link identify
+  the highlighted event; the gold outline only follows one at a time.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded
 on demand in five-year packs. Serve the checkout with:

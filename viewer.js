@@ -460,7 +460,8 @@ function updateFacts() {
   };
   if (selected === CME) {
     $('kind').textContent = 'CORONAL MASS EJECTION';
-    label.textContent = '11 April 2013 CME';
+    label.textContent = wind.selectedEvent ? `${wind.selectedEvent.first.slice(0,10)} CME`
+      : wind.cmeState.domain.startsWith('history-') ? 'Archive CME' : '11 April 2013 CME';
     const centre = wind.centre(cmePoint);
     if (centre) fact('From Sun',`${fmt.format(centre.length())} AU`);
     source.textContent = centre ? 'SURF plasma centre' : wind.waiting ? 'Loading CME frame…' : 'No CME plasma at this time';

@@ -255,6 +255,23 @@ def main():
         stopped = state(page)["time"]
         page.wait_for_timeout(250)
         assert state(page)["time"] == stopped
+        archive = page.get_by_role("combobox",name="CME archive year")
+        wait(page,"document.querySelector('#cme-archive').options.length===28")
+        archive.select_option("history-2000")
+        wait(page,"solarQA.state().cme.domain==='history-2000' && solarQA.state().cme.visible")
+        assert datetime.fromtimestamp(state(page)["time"]/1000, timezone.utc).year == 2000
+        assert page.locator("#cme-field option[value=density]").is_disabled()
+        set_date(page,"2000-07-15")
+        wait(page,"solarQA.state().cme.fraction > .02 && solarQA.state().cme.fraction < .98 && "
+             "Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<172800000")
+        set_date(page,"2000-07-17")
+        wait(page,"solarQA.state().cme.traceVertices>0")
+        capture(page,args.out,"cme-archive-2000")
+        assert page.get_by_role("link",name="Event source").is_visible()
+        archive.select_option("history-2026")
+        wait(page,"solarQA.state().cme.domain==='history-2026' && solarQA.state().cme.visible")
+        assert datetime.fromtimestamp(state(page)["cme"]["last"]/1000, timezone.utc).date().isoformat() == "2026-12-14"
+        capture(page,args.out,"cme-archive-2026")
         page.locator("#wind-mode").select_option("parker")
         wait(page,"solarQA.state().wind==='parker' && solarQA.state().selected===0")
         mobile = browser.new_page(viewport={"width":390,"height":844}, has_touch=True, is_mobile=True, device_scale_factor=1)
@@ -280,6 +297,10 @@ def main():
         wait(mobile,"solarQA.state().selected==='cme' && solarQA.state().cme.centre!==null")
         canvas_pixels(mobile,95)
         capture(mobile,args.out,"mobile-cme")
+        mobile.get_by_role("combobox",name="CME archive year").select_option("history-2024")
+        wait(mobile,"solarQA.state().cme.domain==='history-2024' && solarQA.state().cme.visible")
+        canvas_pixels(mobile,95)
+        capture(mobile,args.out,"mobile-cme-archive")
         assert not failures, failures
         browser.close()
     print("Desktop/mobile WebGL, ephemerides, Parker flow, and uninterrupted CME scrubbing/tracking passed.")

@@ -75,6 +75,9 @@ svg { width: 17px; height: 17px; flex-shrink: 0; vertical-align: middle; }
 .run-row [hidden] { display: none; }
 .wind-gradient { height: 5px; background: linear-gradient(90deg,#19375a,#238c9a,#85c085,#f5c36b); margin: 2px 0; }
 #run-note { color: var(--muted); font-size: .77rem; margin-top: 4px; }
+#cme-archive { width: 75%; font-size: .8rem; }
+#cme-controls > label { align-items: center; margin-bottom: 5px; }
+#archive-source { color: var(--accent); font-size: .77rem; }
 #workspace:has(#cme-pane:not([hidden])) #inspector { bottom: 352px; }
 #timeline { bottom: 13px; left: 18px; right: 18px; padding: 9px 12px 6px; }
 .time-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; margin-bottom: 4px; }

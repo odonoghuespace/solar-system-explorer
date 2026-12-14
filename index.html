@@ -55,6 +55,7 @@
       </div>
       <div id="cme-pane" hidden>
         <div id="cme-controls">
+          <label for="cme-archive">Run <select id="cme-archive" aria-label="CME archive year"><option value="outer">11 Apr 2013 detailed</option></select></label>
           <div class="cme-controls-row">
             <div class="segments" role="group" aria-label="CME view">
               <button id="cme-inner" aria-pressed="false" title="Higher-resolution inner 2 AU">2 AU</button>
@@ -75,6 +76,7 @@
         <input id="run-frame" aria-label="SURF run time" type="range" min="0" max="1" value="0">
         <div class="wind-gradient"></div><div class="wind-key"><span id="legend-min">250</span><span id="legend-unit">km/s</span><span id="legend-max">750</span></div>
         <p id="run-note"></p>
+        <a id="archive-source" target="_blank" rel="noopener" hidden>Event source</a>
       </div>
     </section>
     <section id="timeline" aria-label="Simulation timeline">
@@ -106,7 +108,7 @@
     </dl>
     <p>Geometric positions are sourced from <a href="https://ssd.jpl.nasa.gov/sats/ephem/files.html">JPL SPICE ephemerides</a>. Spin and pole orientation use <a href="https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00011.tpc">NAIF PCK00011</a>. Gas-giant longitude is a reference rotation, not a forecast of cloud features.</p>
     <p>Overview exaggerates sizes and local moon separations. True scale preserves distances and radii. Orbit lines trace a sampled orbit around the parent rather than fixed ellipses. The small outer-planet center corrections load with the corresponding moon system.</p>
-    <p>The Parker spiral is an analytic, constant-speed magnetic field guide. The <a href="https://github.com/University-of-Reading-Space-Science/SURF">SURF</a> CME run is tied to <a href="https://ccmc.gsfc.nasa.gov/assessment/topics/SEP/campaign2020/20130411.php">11 April 2013 UTC</a>. It models an observed eruption in an idealised solar wind; the outlined boundary tracks injected plasma, not the shock or the magnetic field.</p>
+    <p>The Parker spiral is an analytic, constant-speed magnetic field guide. The <a href="https://github.com/University-of-Reading-Space-Science/SURF">SURF</a> archive uses observed eruption dates and an idealised ambient wind. The browser interpolates between stored speed maps. The outline highlights modelled CME plasma, not a shock or magnetic field. The <a href="https://ccmc.gsfc.nasa.gov/assessment/topics/SEP/campaign2020/20130411.php">11 April 2013</a> detailed replay also includes density.</p>
     <p>Maps: <a href="https://www.solarsystemscope.com/textures/">Solar System Scope (CC BY 4.0)</a>, NASA/JPL/USGS and mission teams. The <a href="./SOURCES.md">source notes</a> list individual maps and numerical checks.</p>
   </dialog>
 </body>

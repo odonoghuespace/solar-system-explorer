@@ -80,6 +80,20 @@
   is logarithmic; density × (r/AU)² removes the leading geometric dilution
   to show relative structure more clearly. Magnetic flux-rope structure and a
   3D magnetic field are not modeled. See the [SURF paper](https://doi.org/10.1007/s11207-026-02738-7).
+- **Annual archive, January 2000 through 14 December 2026**: daily-scale
+  equatorial speed maps out to 32 AU from SURF's reduced-physics HUXt solver.
+  Inputs combine [NASA DONKI cone fits](https://ccmc.gsfc.nasa.gov/tools/DONKI/)
+  and [SOHO/LASCO halo observations](https://cdaw.gsfc.nasa.gov/CME_list/HALO/halo.html).
+  For halo entries without a matching usable cone fit, source coordinates are
+  a direction proxy, the half-width is assumed to be 45 degrees, and the time
+  to 21.5 solar radii is estimated from the reported space speed. Both sources
+  are filtered for usable parameters and equatorial coverage. No catalogued
+  input does not mean there were no eruptions. The ambient wind is idealised,
+  not a historical validation data product. Each year has a 250-day lead-in
+  where available. The archive stores only speed and the outline of one
+  highlighted tracer per snapshot. Interpolated frames are for visualization.
+  `data/surf-history/catalog-inputs.json.gz` records the normalized input
+  catalogue, including the source and method for each eruption.
 
 ## Reproduce
 
@@ -88,6 +102,8 @@ python tools/export_ephemeris.py --kernels /path/to/naif/kernels --satellites /p
 python tools/export_surf_cme.py inner outer
 python tools/pack_surf_cme.py
 python tools/estimate_surf_storage.py
+python tools/fetch_cme_catalog.py --end 2026-12-14
+python tools/export_surf_history.py --end 2026-12-14T23:59:59Z
 python tools/test_viewer.py http://localhost:8769
 ```
 

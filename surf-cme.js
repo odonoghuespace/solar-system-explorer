@@ -5,9 +5,13 @@ const get = async (name, type) => {
 };
 
 export async function openCME(domain) {
-  const meta = await get(`surf-cme-20130411-${domain}.json`, 'json');
-  const boundary = Date.parse(meta.event.innerBoundaryUtc);
-  const first = Date.parse(meta.event.firstObservedUtc);
+  const history = domain.startsWith('history-');
+  const prefix = history ? 'surf-history/' : '';
+  const stem = history ? domain : `surf-cme-20130411-${domain}`;
+  const meta = await get(`${prefix}${stem}.json`, 'json');
+  const first = Date.parse(history ? meta.first : meta.event.firstObservedUtc);
+  const boundary = history ? first : Date.parse(meta.event.innerBoundaryUtc);
+  const last = history ? Date.parse(meta.last) : null;
   const times = meta.days.map(day => Math.round(boundary + day*86_400_000));
   // SURF inverts Carrington rotation numerically; remove sub-second roundoff
   // at the first output so the observed timestamp is always in coverage.
@@ -17,7 +21,7 @@ export async function openCME(domain) {
   }
   const nr = meta.r.length, nl = meta.lon.length;
   const cells = nr*nl;
-  const bytesPerFrame = 4*cells + 8*nl;
+  const bytesPerFrame = (history ? 1 : 4)*cells + 8*nl;
   const cache = new Map();
   const pending = new Map();
   const MAX_BLOCKS = 10;
@@ -31,7 +35,7 @@ export async function openCME(domain) {
     }
     if (!pending.has(index)) {
       const part = meta.chunks[index];
-      const promise = get(part.file, 'blob').then(async blob => {
+      const promise = get(prefix+part.file, 'blob').then(async blob => {
         const decompressor = new DecompressionStream('gzip');
         const bytes = await new Response(blob.stream().pipeThrough(decompressor)).arrayBuffer();
         if (bytes.byteLength !== part.count*bytesPerFrame) throw new Error('Incomplete CME frame block.');
@@ -45,16 +49,31 @@ export async function openCME(domain) {
   }
 
   return {
-    meta, first, boundary, times,
+    meta, first, boundary, last:last ?? times.at(-1), times, history,
     async frame(index) {
       const k = Math.floor(index / meta.framesPerFile);
       const bytes = await block(k);
-      const offset = (index-meta.chunks[k].start)*bytesPerFrame;
+      const part = meta.chunks[k];
+      const offset = (index-part.start)*bytesPerFrame;
       // Warm the neighbouring block when approaching either edge.
       if (k+1 < meta.chunks.length && index % meta.framesPerFile > meta.framesPerFile-7) {
         void block(k+1).catch(() => {});
       }
       if (k > 0 && index % meta.framesPerFile < 6) void block(k-1).catch(() => {});
+      if (history) {
+        const stride = part.count*cells, source = new Uint8Array(bytes);
+        const field = start => {
+          const result = new Uint8Array(cells);
+          for (let j = 0; j < nl; j++) {
+            let sum = 0;
+            for (let i = j; i < cells; i += nl) result[i] = sum = (sum + source[start+i]) & 255;
+          }
+          return result;
+        };
+        const ix = index-part.start, base = ix*cells;
+        const tracer = new Float32Array(bytes,stride+ix*8*nl,2*nl);
+        return {speed:field(base),tracer,event:meta.frameEvents[index]};
+      }
       return {
         speed: new Uint16Array(bytes, offset, cells),
         density: new Uint16Array(bytes, offset+2*cells, cells),
@@ -62,6 +81,22 @@ export async function openCME(domain) {
       };
     },
   };
+}
+
+export function interpolateTracers(a, b, fraction) {
+  if (a.event !== b.event || fraction === 0) return fraction < .5 ? a : b;
+  const tracer = a.tracer.map((value,i) => Number.isFinite(value) && Number.isFinite(b.tracer[i])
+    ? value+(b.tracer[i]-value)*fraction : fraction < .5 ? value : b.tracer[i]);
+  return {tracer,event:a.event};
+}
+
+// Estimate translation of the front on each radial ray. The shift tapers away
+// from the front to avoid moving the entire background with the highlighted CME.
+export function radialMotion(a, b, radii, column) {
+  const frontA = a.tracer[column], frontB = b.tracer[column];
+  if (a.event < 0 || a.event !== b.event || !Number.isFinite(frontA+frontB) || frontB < frontA ||
+      frontB >= radii.at(-1)) return null;
+  return {frontA, frontB};
 }
 
 export function frameAtUtc(times, wanted) {
