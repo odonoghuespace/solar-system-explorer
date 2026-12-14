@@ -32,6 +32,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   let domain = 'outer', generation = 0, cmeFrame = -1, modelPlaying = false;
   let cmeDay = null, requestedFrame = -1, failedFrame = -1, cmePending = false;
   let samplePair = null, paintedFraction = NaN, paintedField;
+  let activeTracks = [], preferredTrack = null, pickedTrack = null;
   let parkerTime = 0, parkerPhase = 0, parkerTravel = 0, parkerEpoch;
   const cmeRuns = new Map();
   const cmeMeshes = new Map();
@@ -138,19 +139,39 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       const v = values[lo*nj+j];
       return lo+1 < ni ? v+(values[(lo+1)*nj+j]-v)*(x-lo) : v;
     };
+    const tracks = [];
+    if (run.history) {
+      const ids = new Set([...frame.tracks.keys(),...next.tracks.keys()]);
+      for (const id of ids) {
+        const event = m.events[id];
+        if (clock.now() < Date.parse(event.injection)) continue;
+        const a = {event:id,tracer:frame.tracks.get(id)}, b = {event:id,tracer:next.tracks.get(id)};
+        const trace = !a.tracer ? (fraction >= .5 ? b : null) : !b.tracer ? (fraction < .5 ? a : null)
+          : interpolateTracers(a,b,fraction);
+        if (!trace) continue;
+        const tm = {...m,cme:event};
+        tracks.push({id,event,a,b,trace,region:tracerTarget(trace.tracer,tm),lines:tracerSegments(trace.tracer,tm,true)});
+      }
+    }
     for (let j = 0; j <= nj; j++) {
       const col = j%nj;
-      const motion = run.history && fraction > 0 ? radialMotion(frame,next,m.r,col) : null;
+      const motions = run.history && fraction > 0 ? tracks.flatMap(({a,b}) => {
+        const moving = a.tracer && b.tracer && radialMotion(a,b,m.r,col);
+        return moving ? [moving] : [];
+      }) : [];
       for (let i = 0; i < ni; i++) {
         const r = m.r[i];
         const compensation = field === 'scaled' ? 2*Math.log10(r) : 0;
         const offset = i*nj+col;
         let sample = a[offset];
         if (fraction > 0) {
-          if (motion) {
-            const dr = motion.frontB-motion.frontA;
-            const front = motion.frontA+dr*fraction;
-            const shift = dr/step * Math.max(0,1-Math.abs(r-front)/Math.max(.5,2*dr));
+          if (motions.length) {
+            let shift = 0;
+            for (const motion of motions) {
+              const dr = motion.frontB-motion.frontA;
+              const front = motion.frontA+dr*fraction;
+              shift = Math.max(shift,dr/step*Math.max(0,1-Math.abs(r-front)/Math.max(.5,2*dr)));
+            }
             sample = (1-fraction)*interpolate(a,i-shift*fraction,col) + fraction*interpolate(b,i+shift*(1-fraction),col);
           } else sample += (b[offset]-sample)*fraction;
         }
@@ -162,30 +183,36 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     }
     c.needsUpdate = true;
     surface.visible = true;
-    const trace = run.history ? interpolateTracers(frame,next,fraction) : frame;
-    const event = run.history ? highlightedEvent(run) : m.cme;
-    const traceMeta = event ? {...m,cme:event} : null;
-    const positions = traceMeta ? tracerSegments(trace.tracer,traceMeta) : new Float32Array();
+    activeTracks = tracks;
+    preferredTrack = tracks.filter(t => t.region).reduce((best,t) =>
+      !best || Date.parse(t.event.injection) > Date.parse(best.event.injection) ? t : best,null);
+    const positions = run.history ? new Float32Array(tracks.reduce((sum,t) => sum+t.lines.length,0))
+      : tracerSegments(frame.tracer,m);
+    if (run.history) {
+      let offset = 0;
+      for (const t of tracks) {positions.set(t.lines,offset); offset += t.lines.length;}
+    }
     outline.geometry.dispose();
     outline.geometry = new T.BufferGeometry();
     outline.geometry.setAttribute('position',new T.BufferAttribute(positions,3));
     outline.visible = $('cme-tracer').checked && positions.length > 0;
-    plasma = traceMeta ? tracerTarget(trace.tracer,traceMeta) : null;
+    plasma = run.history ? null : tracerTarget(frame.tracer,m);
     cmeFrame = k;
-    cmeDay = m.days[k];
+    cmeDay = run.history ? (run.times[k]-run.first)/(DAY*1000) : m.days[k];
   }
 
   function currentCME() { return cmeCache.get(domain); }
 
   function highlightedEvent(run) {
     if (!run?.history || !samplePair) return null;
-    const sample = paintedFraction < .5 ? samplePair.frame : samplePair.next;
-    const event = run.meta.events[sample.event];
-    return event && clock.now() >= Date.parse(event.injection) ? event : null;
+    return (pickedTrack === null ? preferredTrack : activeTracks.find(t => t.id === pickedTrack))?.event ??
+      (pickedTrack === null ? null : run.meta.events[pickedTrack]);
   }
 
   function visiblePlasma() {
-    return mode === 'cme' && cmeMeshes.get(domain)?.visible ? plasma : null;
+    if (mode !== 'cme' || !cmeMeshes.get(domain)?.visible) return null;
+    if (domain !== 'history') return plasma;
+    return (pickedTrack === null ? preferredTrack : activeTracks.find(t => t.id === pickedTrack))?.region ?? null;
   }
 
   async function drawCME(k) {
@@ -197,7 +224,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     try {
       const [frame,next] = run.history ? await Promise.all([run.frame(k),run.frame(Math.min(k+1,run.times.length-1))])
         : [await run.frame(k),null];
-      const wanted = frameAtUtc(run.times,clock.now());
+      const wanted = indexAt(run,clock.now());
       if (token === generation && mode === 'cme' && wanted >= 0 && (modelPlaying || k === wanted)) {
         if (run.history) {
           samplePair = {frame,next,k};
@@ -216,6 +243,10 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     }
   }
 
+  function indexAt(run,ms) {
+    return ms < run.first || ms > run.last ? -1 : frameAtUtc(run.times,Math.max(run.times[0],ms));
+  }
+
   function paintHistory(run,ms) {
     if (!samplePair) return;
     const {frame,next,k} = samplePair;
@@ -231,16 +262,19 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   function syncCME(ms) {
     const run = currentCME();
     if (!run) return;
-    const k = ms >= run.first && ms <= run.last ? frameAtUtc(run.times, ms) : -1;
+    const k = indexAt(run,ms);
     const inRange = k >= 0;
     $('run-frame').value = inRange ? k : ms < run.first ? 0 : run.times.length-1;
     $('run-play').disabled = false;
     $('run-value').textContent = inRange ? utc.format(ms) : '';
     if (k !== failedFrame) failedFrame = -1;
     const event = highlightedEvent(run);
-    const note = !inRange ? run.history ? `Outside ${domain.slice(-4)}. Play from January.` : 'Outside this run. Play from 11 Apr 2013.'
+    const note = !inRange ? run.history ? 'Outside this run. Play from January 2000.' : 'Outside this run. Play from 11 Apr 2013.'
       : k === failedFrame && k >= 0 ? 'Frame unavailable. Move the slider to retry.'
-      : run.history ? event ? `${event.first.slice(0,10)} · ${event.method}` : `${run.meta.count} catalogued inputs · modelled wind`
+      : run.history ? event ? `${event.first.slice(0,10)} · ${event.status === 'subgrid passive tracer' ? 'Passive tracer' : event.method}`
+        : ms >= Date.parse(run.meta.launchEnd) ? '2027 propagation tail · no new launches'
+        : ms >= Date.parse(run.meta.catalogThrough) ? 'After catalogue cutoff · no new launches'
+        : `${run.meta.targetAU} AU · ${run.meta.tracked} tracked CMEs`
       : ms < run.boundary ? 'First seen 07:24 UTC. Model starts at 0.1 AU at 11:54 UTC.'
       : 'Observed CME · 743 km/s · 48° half-width';
     $('run-note').textContent = note;
@@ -253,6 +287,8 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       requestedFrame = cmeFrame = -1;
       cmeDay = null;
       samplePair = null;
+      activeTracks = [];
+      preferredTrack = null;
       cmeMeshes.get(domain).visible = false;
       outline.visible = false;
     } else {
@@ -284,18 +320,22 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     cmePending = true;
     cmeFrame = requestedFrame = failedFrame = -1;
     samplePair = null;
+    activeTracks = [];
+    preferredTrack = pickedTrack = null;
     cmeDay = null;
     $('run-frame').disabled = true;
     $('run-play').disabled = true;
     $('cme-launch').disabled = true;
     $('cme-inner').setAttribute('aria-pressed',String(domain==='inner'));
     $('cme-outer').setAttribute('aria-pressed',String(domain!=='inner'));
-    const historical = next.startsWith('history-');
+    const historical = next === 'history';
     $('cme-inner').disabled = historical;
     for (const option of $('cme-field').options) option.disabled = historical && option.value !== 'speed';
     if (historical) $('cme-field').value = 'speed';
-    $('cme-launch').title = historical ? 'Jump to the start of this year' : 'Jump to the first observation on 11 April 2013';
-    $('cme-launch').setAttribute('aria-label',historical ? 'Jump to start of year' : 'Jump to first CME observation');
+    $('cme-outer').textContent = historical ? '33.5 AU' : '32 AU';
+    $('cme-outer').title = historical ? 'At least 1.1 times Neptune’s orbital distance' : 'Full 32 AU domain';
+    $('cme-launch').title = historical ? 'Jump to 1 January 2000' : 'Jump to the first observation on 11 April 2013';
+    $('cme-launch').setAttribute('aria-label',historical ? 'Jump to start of archive' : 'Jump to first CME observation');
     $('run-value').textContent = '';
     $('run-note').textContent = 'Loading CME run...';
     $('archive-source').hidden = true;
@@ -310,19 +350,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       if (token !== generation || mode !== 'cme') return;
       cmeCache.set(next,run);
       if (!cmeMeshes.has(next)) cmeMeshes.set(next,makeMesh(run.meta));
-      if (historical && cmeCache.size > 4) {
-        const old = [...cmeCache.keys()].find(k => k.startsWith('history-') && k !== next);
-        const surface = cmeMeshes.get(old);
-        if (surface) {
-          group.remove(surface);
-          surface.geometry.dispose();
-          surface.material.dispose();
-          cmeMeshes.delete(old);
-          cmeCache.delete(old);
-          cmeRuns.delete(old);
-        }
-      }
-      $('run-frame').max = run.meta.days.length-1;
+      $('run-frame').max = run.times.length-1;
       $('run-frame').disabled = false;
       $('cme-launch').disabled = false;
       if (enterEvent && (clock.now() < run.first || clock.now() > run.last)) clock.seek(run.first);
@@ -343,7 +371,8 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       const run = currentCME();
       if (run) {
         clock.pause();
-        clock.seek(Math.max(run.first,Math.min(run.last,run.times[Number($('run-frame').value)])));
+        const k = Number($('run-frame').value);
+        clock.seek(Math.max(run.first,Math.min(run.last,run.times[k])));
       }
     }
   };
@@ -351,15 +380,6 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   $('cme-inner').onclick = () => { if (domain !== 'inner') void chooseDomain('inner'); };
   $('cme-outer').onclick = () => { if (domain === 'inner') void chooseDomain('outer'); };
   const archive = $('cme-archive');
-  let archiveIndex;
-  function prepareArchive() {
-    archiveIndex ??= fetch('./data/surf-history/index.json').then(r => {
-      if (!r.ok) throw new Error('Archive index unavailable.');
-      return r.json();
-    }).then(({years}) => {
-      for (const year of years.toReversed()) archive.add(new Option(String(year),`history-${year}`));
-    }).catch(() => { archiveIndex = null; });
-  }
   archive.onchange = () => void chooseDomain(archive.value,true);
   $('cme-launch').onclick = () => {
     const run = currentCME();
@@ -388,7 +408,6 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     outline.visible = false;
     for (const surface of cmeMeshes.values()) surface.visible = false;
     if (mode === 'cme') {
-      prepareArchive();
       await chooseDomain(archive.value,true);
       return;
     }
@@ -406,24 +425,32 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     get extent() { return visiblePlasma()?.extent ?? 0; },
     get waiting() { return mode === 'cme' && cmePending; },
     get selectedEvent() { return highlightedEvent(currentCME()); },
+    setTracking(enabled,id=null) {
+      pickedTrack = enabled ? (id ?? pickedTrack ?? preferredTrack?.id ?? null) : null;
+    },
     centre(out) {
       const active = visiblePlasma();
       return active ? out.fromArray(active.point).applyQuaternion(group.quaternion) : null;
     },
     hit(ray) {
-      const active = visiblePlasma();
-      if (!active) return Infinity;
+      if (mode !== 'cme' || !cmeMeshes.get(domain)?.visible) return null;
       plane.set(hitPoint.set(0,1,0).applyQuaternion(group.quaternion),0);
-      if (!ray.intersectPlane(plane,hitPoint)) return Infinity;
+      if (!ray.intersectPlane(plane,hitPoint)) return null;
       const distance = ray.origin.distanceTo(hitPoint);
       hitPoint.applyQuaternion(inverse.copy(group.quaternion).invert());
-      return active.contains(hitPoint.x,hitPoint.z) ? distance : Infinity;
+      if (domain !== 'history') return plasma?.contains(hitPoint.x,hitPoint.z) ? {distance,id:null} : null;
+      const closest = activeTracks.filter(t => t.region?.contains(hitPoint.x,hitPoint.z)).reduce((best,t) => {
+        const error = Math.hypot(hitPoint.x-t.region.point[0],hitPoint.z-t.region.point[2]);
+        return !best || error < best.error ? {id:t.id,error} : best;
+      },null);
+      return closest ? {distance,id:closest.id} : null;
     },
     get cmeState() {
       return { domain, frame:cmeFrame, day:cmeDay, playing:modelPlaying,
         frameUtc:currentCME()?.times[cmeFrame] ?? null,
         first:currentCME()?.first ?? null, last:currentCME()?.last ?? null,
         fraction:Number.isFinite(paintedFraction) ? paintedFraction : null,
+        tracks:activeTracks.length, tracked:pickedTrack, targetAU:currentCME()?.meta.targetAU ?? null,
         visible:mode === 'cme' && !!cmeMeshes.get(domain)?.visible,
         traceVertices:outline.visible ? outline.geometry.getAttribute('position').count : 0 };
     },

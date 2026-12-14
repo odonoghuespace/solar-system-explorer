@@ -431,8 +431,14 @@ function frameCamera(top = false, moons = false) {
   controls.update();
 }
 
-function choose(id) {
-  if (id === CME ? !wind.centre(cmePoint) : id !== 0 && !bodies.has(id)) return;
+function choose(id,track=null) {
+  if (id === CME) {
+    wind.setTracking(true,track);
+    if (!wind.centre(cmePoint)) return;
+  } else {
+    if (id !== 0 && !bodies.has(id)) return;
+    wind.setTracking(false);
+  }
   const hadFocus = document.activeElement?.classList.contains('body-button');
   selected = id;
   frameFit = true;
@@ -461,7 +467,7 @@ function updateFacts() {
   if (selected === CME) {
     $('kind').textContent = 'CORONAL MASS EJECTION';
     label.textContent = wind.selectedEvent ? `${wind.selectedEvent.first.slice(0,10)} CME`
-      : wind.cmeState.domain.startsWith('history-') ? 'Archive CME' : '11 April 2013 CME';
+      : wind.cmeState.domain === 'history' ? 'Archive CME' : '11 April 2013 CME';
     const centre = wind.centre(cmePoint);
     if (centre) fact('From Sun',`${fmt.format(centre.length())} AU`);
     source.textContent = centre ? 'SURF plasma centre' : wind.waiting ? 'Loading CME frame…' : 'No CME plasma at this time';
@@ -632,7 +638,8 @@ function bind() {
     const ray = new T.Raycaster();
     ray.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1, 1-(e.clientY-r.top)/r.height*2),camera);
     const hit = ray.intersectObjects([...views.values()].filter(v => v.group.visible).map(v => v.mesh), false)[0];
-    if (wind.hit(ray.ray) < (hit?.distance ?? Infinity)) choose(CME);
+    const disturbance = wind.hit(ray.ray);
+    if (disturbance && disturbance.distance < (hit?.distance ?? Infinity)) choose(CME,disturbance.id);
     else if (hit) choose(hit.object.userData.bodyId);
     dom.focus({preventScroll:true});
   });

@@ -5,14 +5,22 @@ const get = async (name, type) => {
 };
 
 export async function openCME(domain) {
-  const history = domain.startsWith('history-');
-  const prefix = history ? 'surf-history/' : '';
-  const stem = history ? domain : `surf-cme-20130411-${domain}`;
-  const meta = await get(`${prefix}${stem}.json`, 'json');
+  const history = domain === 'history';
+  const prefix = history ? 'surf-continuous/' : '';
+  async function inflate(name) {
+    const blob = await get(prefix+name,'blob');
+    return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip')));
+  }
+  const [meta,events] = await Promise.all([
+    get(`${prefix}${history ? 'continuous' : `surf-cme-20130411-${domain}`}.json`,'json'),
+    history ? inflate('continuous-events.json.gz').then(r => r.json()) : null,
+  ]);
+  if (history) meta.events = events;
   const first = Date.parse(history ? meta.first : meta.event.firstObservedUtc);
   const boundary = history ? first : Date.parse(meta.event.innerBoundaryUtc);
   const last = history ? Date.parse(meta.last) : null;
-  const times = meta.days.map(day => Math.round(boundary + day*86_400_000));
+  const times = history ? Array.from({length:meta.count},(_,i) => Math.round(Date.parse(meta.firstSample)+i*meta.sampleSeconds*1000))
+    : meta.days.map(day => Math.round(boundary + day*86_400_000));
   // SURF inverts Carrington rotation numerically; remove sub-second roundoff
   // at the first output so the observed timestamp is always in coverage.
   if (Math.abs(times[0]-first) < 1000) times[0] = first;
@@ -21,7 +29,7 @@ export async function openCME(domain) {
   }
   const nr = meta.r.length, nl = meta.lon.length;
   const cells = nr*nl;
-  const bytesPerFrame = (history ? 1 : 4)*cells + 8*nl;
+  const bytesPerFrame = 4*cells + 8*nl;
   const cache = new Map();
   const pending = new Map();
   const MAX_BLOCKS = 10;
@@ -35,13 +43,23 @@ export async function openCME(domain) {
     }
     if (!pending.has(index)) {
       const part = meta.chunks[index];
-      const promise = get(prefix+part.file, 'blob').then(async blob => {
-        const decompressor = new DecompressionStream('gzip');
-        const bytes = await new Response(blob.stream().pipeThrough(decompressor)).arrayBuffer();
-        if (bytes.byteLength !== part.count*bytesPerFrame) throw new Error('Incomplete CME frame block.');
+      const promise = inflate(part.file).then(r => r.arrayBuffer()).then(bytes => {
+        const offsets = [];
+        if (history) {
+          const coords = new Uint16Array(bytes);
+          let p = part.count*cells/2;
+          for (let i = 0; i < part.count; i++) {
+            offsets.push(p);
+            const count = coords[p];
+            if (count === undefined) throw new Error('Incomplete archive track block.');
+            p += 1+4*count;
+          }
+          if (p !== coords.length) throw new Error('Invalid archive track block.');
+        } else if (bytes.byteLength !== part.count*bytesPerFrame) throw new Error('Incomplete CME frame block.');
+        const data = {bytes,offsets};
         if (cache.size >= MAX_BLOCKS) cache.delete(cache.keys().next().value);
-        cache.set(index, bytes);
-        return bytes;
+        cache.set(index,data);
+        return data;
       }).finally(() => pending.delete(index));
       pending.set(index, promise);
     }
@@ -52,7 +70,7 @@ export async function openCME(domain) {
     meta, first, boundary, last:last ?? times.at(-1), times, history,
     async frame(index) {
       const k = Math.floor(index / meta.framesPerFile);
-      const bytes = await block(k);
+      const {bytes,offsets} = await block(k);
       const part = meta.chunks[k];
       const offset = (index-part.start)*bytesPerFrame;
       // Warm the neighbouring block when approaching either edge.
@@ -61,7 +79,7 @@ export async function openCME(domain) {
       }
       if (k > 0 && index % meta.framesPerFile < 6) void block(k-1).catch(() => {});
       if (history) {
-        const stride = part.count*cells, source = new Uint8Array(bytes);
+        const source = new Uint8Array(bytes);
         const field = start => {
           const result = new Uint8Array(cells);
           for (let j = 0; j < nl; j++) {
@@ -71,8 +89,16 @@ export async function openCME(domain) {
           return result;
         };
         const ix = index-part.start, base = ix*cells;
-        const tracer = new Float32Array(bytes,stride+ix*8*nl,2*nl);
-        return {speed:field(base),tracer,event:meta.frameEvents[index]};
+        const raw = new Uint16Array(bytes), pos = offsets[ix], tracks = new Map();
+        for (let p = pos+1; p < pos+1+4*raw[pos]; p += 4) {
+          const id = raw[p], j = raw[p+1];
+          if (id >= events.length || j >= nl) throw new Error('Invalid archive tracer index.');
+          if (!tracks.has(id)) tracks.set(id,new Float32Array(2*nl).fill(NaN));
+          const tracer = tracks.get(id);
+          tracer[j] = raw[p+2]*meta.trackStepAU;
+          tracer[nl+j] = raw[p+3] === 65535 ? NaN : raw[p+3]*meta.trackStepAU;
+        }
+        return {speed:field(base),tracks};
       }
       return {
         speed: new Uint16Array(bytes, offset, cells),
@@ -116,9 +142,9 @@ export const metric = {
   scaled: { min: -1, max: 1.7, labels: ['0.1','n × (r/AU)²','50'] },
 };
 
-export function tracerSegments(tracer, meta) {
+export function tracerSegments(tracer, meta, includeEdge=false) {
   const nl = meta.lon.length;
-  const radialLimit = meta.r.at(-1) - 1e-5;
+  const radialLimit = meta.r.at(-1) + (includeEdge ? .001 : -1e-5);
   const lon = meta.cme.gridLongitudeDeg*Math.PI/180;
   const sorted = Array.from({length:nl}, (_,j) => j).sort((a,b) =>
     angleDelta(meta.lon[a],lon) - angleDelta(meta.lon[b],lon));
@@ -139,6 +165,12 @@ export function tracerSegments(tracer, meta) {
     for (const j of [both[0],both.at(-1)]) {
       const front = tracer[j], back = tracer[nl+j];
       if (front < radialLimit && back < radialLimit) result.push(...point(front,j),...point(back,j));
+    }
+  }
+  if (includeEdge && !result.length) {
+    for (const j of sorted) {
+      const front = tracer[j], back = tracer[nl+j] > 0 ? tracer[nl+j] : meta.r[0];
+      if (front > back && front < radialLimit) result.push(...point(back,j),...point(front,j));
     }
   }
   return new Float32Array(result);

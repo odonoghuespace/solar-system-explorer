@@ -11,35 +11,47 @@ ROOT = Path(__file__).resolve().parents[1] / "data"
 
 
 def verify_archive():
-    root = ROOT / "surf-history"
-    index = json.loads((root / "index.json").read_text())
-    assert index["years"] == list(range(2000, 2027))
-    inputs = json.loads(gzip.decompress((root / "catalog-inputs.json.gz").read_bytes()))
-    assert len(inputs) == index["catalogEntries"]
-    total = frames = 0
-    for year in index["years"]:
-        m = json.loads((root / f"history-{year}.json").read_text())
-        n = len(m["days"])
-        nr, nl = len(m["r"]), len(m["lon"])
-        assert m["format"] == "delta-log-u8-speed" and m["r"][-1] >= 32
-        assert all(b > a for a, b in zip(m["days"], m["days"][1:]))
-        assert len(m["frameEvents"]) == n and all(-1 <= i < len(m["events"]) for i in m["frameEvents"])
-        cursor = 0
-        for part in m["chunks"]:
-            data = (root / part["file"]).read_bytes()
-            decoded = gzip.decompress(data)
-            assert cursor == part["start"] and len(decoded) == part["count"]*(nr*nl+8*nl)
-            stride = part["count"]*nr*nl
-            speed = np.frombuffer(decoded[:stride], np.uint8).reshape(-1, nr, nl)
-            speed = 10**(m["speedLogZero"] + m["speedLogStep"]*np.cumsum(speed, axis=1, dtype=np.uint8))
-            assert np.isfinite(speed).all() and speed.min() > 0 and speed.max() < 5000
-            tracer = np.frombuffer(decoded[stride:], "<f4")
-            assert not np.isinf(tracer).any() and np.all(tracer[np.isfinite(tracer)] > 0)
-            cursor += part["count"]
-            total += len(data)
-        assert cursor == n
-        frames += n
-    return f"{frames} checked frames, {total/1e6:.2f} MB of gzip chunks"
+    root = ROOT / "surf-continuous"
+    m = json.loads((root / "continuous.json").read_text())
+    events = json.loads(gzip.decompress((root / "continuous-events.json.gz").read_bytes()))
+    assert len(events) == m["catalogEntries"] == m["tracked"]
+    assert m["r"][-1] >= m["targetAU"] >= m["maxNeptuneAU"]*1.1
+    assert m["first"].startswith("2000-01-01") and m["launchEnd"].startswith("2027-01-01")
+    assert m["last"].startswith("2027-")
+    total = cursor = 0
+    nr, nl = len(m["r"]), len(m["lon"])
+    max_dist = np.zeros(len(events))
+    visible = np.zeros(len(events),dtype=int)
+    max_simultaneous = 0
+    for part in m["chunks"]:
+        data = (root / part["file"]).read_bytes()
+        decoded = gzip.decompress(data)
+        assert cursor == part["start"]
+        stride = part["count"]*nr*nl
+        speed = np.frombuffer(decoded[:stride], np.uint8).reshape(-1,nr,nl)
+        speed = 10**(m["speedLogZero"]+m["speedLogStep"]*np.cumsum(speed,axis=1,dtype=np.uint8))
+        assert np.isfinite(speed).all() and speed.min() > 0 and speed.max() < 5000
+        tracks = np.frombuffer(decoded[stride:],"<u2")
+        p = 0
+        for _ in range(part["count"]):
+            n = int(tracks[p])
+            rows = tracks[p+1:p+1+n*4].reshape(-1,4)
+            ids, rays, front, rear = rows.T
+            assert np.all(ids < len(events)) and np.all(rays < nl)
+            assert np.all((front >= rear) | (rear == 65535))
+            np.maximum.at(max_dist,ids,front*m["trackStepAU"])
+            ids = np.unique(ids)
+            visible[ids] += 1
+            max_simultaneous = max(max_simultaneous,len(ids))
+            p += 1+n*4
+        assert p == len(tracks)
+        cursor += part["count"]
+        total += len(data)
+    assert cursor == m["count"]
+    assert np.all(visible > 0) and np.all(max_dist >= m["targetAU"]-m["trackStepAU"]), (
+        int(np.count_nonzero(visible == 0)),int(np.count_nonzero(max_dist < m["targetAU"]-m["trackStepAU"])))
+    assert all(0 <= e["crossingFrame"] < cursor for e in events)
+    return f"{cursor} frames, {len(events)} outer crossings, {max_simultaneous} simultaneous tracks, {total/1e6:.2f} MB"
 
 
 def held_out():

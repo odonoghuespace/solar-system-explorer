@@ -80,8 +80,11 @@
   is logarithmic; density × (r/AU)² removes the leading geometric dilution
   to show relative structure more clearly. Magnetic flux-rope structure and a
   3D magnetic field are not modeled. See the [SURF paper](https://doi.org/10.1007/s11207-026-02738-7).
-- **Annual archive, January 2000 through 14 December 2026**: daily-scale
-  equatorial speed maps out to 32 AU from SURF's reduced-physics HUXt solver.
+- **Continuous 2000–2026 archive**: daily-scale equatorial speed maps from
+  SURF HUXt, with state and tracers carried between chunks on one inertial grid.
+  The 33.5 AU target exceeds 1.1 times Neptune's maximum sampled distance
+  (30.121 AU) from the viewer's JPL ephemeris over the run. The included catalogue
+  ends on 14 December 2026; the 2027 tail only propagates known eruptions.
   Inputs combine [NASA DONKI cone fits](https://ccmc.gsfc.nasa.gov/tools/DONKI/)
   and [SOHO/LASCO halo observations](https://cdaw.gsfc.nasa.gov/CME_list/HALO/halo.html).
   For halo entries without a matching usable cone fit, source coordinates are
@@ -89,11 +92,12 @@
   to 21.5 solar radii is estimated from the reported space speed. Both sources
   are filtered for usable parameters and equatorial coverage. No catalogued
   input does not mean there were no eruptions. The ambient wind is idealised,
-  not a historical validation data product. Each year has a 250-day lead-in
-  where available. The archive stores only speed and the outline of one
-  highlighted tracer per snapshot. Interpolated frames are for visualization.
-  `data/surf-history/catalog-inputs.json.gz` records the normalized input
-  catalogue, including the source and method for each eruption.
+  not a historical validation data product. Thirty-four cones missed by the
+  equatorial grid are marked as passive tracers advected in the model wind,
+  not independent speed disturbances. Crossings are radial distances, not
+  predicted Neptune impacts. Interpolation is for display.
+  `data/surf-continuous/catalog-inputs.json.gz` records the normalized inputs;
+  `continuous-events.json.gz` includes the track method and crossing frame.
 
 ## Reproduce
 
@@ -103,7 +107,8 @@ python tools/export_surf_cme.py inner outer
 python tools/pack_surf_cme.py
 python tools/estimate_surf_storage.py
 python tools/fetch_cme_catalog.py --end 2026-12-14
-python tools/export_surf_history.py --end 2026-12-14T23:59:59Z
+python tools/export_surf_history.py --through 2026-12-14T23:59:59Z
+python tools/validate_surf_history.py
 python tools/test_viewer.py http://localhost:8769
 ```
 

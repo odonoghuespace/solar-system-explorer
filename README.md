@@ -25,10 +25,11 @@ catalog of planetary satellites.
   the CME. Click inside the traced plasma to follow it. Play loops the
   selected CME window at the main timeline speed (7 days/s by default).
   The ambient solar wind is idealised.
-- The **Run** menu under **SURF CME** also has annual **2000–2026** speed replays.
-  These use published eruption inputs where available, and interpolate between
-  compressed snapshots at playback time. The label and source link identify
-  the highlighted event; the gold outline only follows one at a time.
+- **2000–2026 continuous** is the default SURF CME run. Scrub across the
+  entire date range without changing runs. The simulation reaches 33.5 AU, at
+  least 1.1 times Neptune's heliocentric distance throughout this span. The
+  2027 propagation tail lets the last recorded launches reach that distance.
+  All represented CME tracks can overlap; click one to follow that event.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded
 on demand in five-year packs. Serve the checkout with:

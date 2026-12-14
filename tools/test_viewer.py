@@ -160,7 +160,11 @@ def main():
         assert canvas_pixels(page) != snapshot
         assert page.locator("#wind-mode option").evaluate_all("opts => opts.map(o => o.value)") == ["off", "parker", "cme"]
         page.locator("#wind-mode").select_option("cme")
-        wait(page,"solarQA.state().wind==='cme' && solarQA.state().cme.visible")
+        wait(page,"solarQA.state().wind==='cme' && solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
+        archive = page.get_by_role("combobox",name="CME run")
+        assert archive.locator("option").count() == 2
+        archive.select_option("outer")
+        wait(page,"solarQA.state().cme.domain==='outer' && solarQA.state().cme.visible")
         first_utc = int(datetime.fromisoformat("2013-04-11T07:24:00+00:00").timestamp()*1000)
         assert state(page)["time"] == first_utc
         assert state(page)["cme"]["traceVertices"] == 0
@@ -255,11 +259,12 @@ def main():
         stopped = state(page)["time"]
         page.wait_for_timeout(250)
         assert state(page)["time"] == stopped
-        archive = page.get_by_role("combobox",name="CME archive year")
-        wait(page,"document.querySelector('#cme-archive').options.length===28")
-        archive.select_option("history-2000")
-        wait(page,"solarQA.state().cme.domain==='history-2000' && solarQA.state().cme.visible")
+        archive.select_option("history")
+        wait(page,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
+        page.get_by_role("button",name="Jump to start of archive").click()
+        wait(page,"new Date(solarQA.state().time).getUTCFullYear()===2000")
         assert datetime.fromtimestamp(state(page)["time"]/1000, timezone.utc).year == 2000
+        assert state(page)["cme"]["targetAU"] == 33.5
         assert page.locator("#cme-field option[value=density]").is_disabled()
         set_date(page,"2000-07-15")
         wait(page,"solarQA.state().cme.fraction > .02 && solarQA.state().cme.fraction < .98 && "
@@ -268,9 +273,21 @@ def main():
         wait(page,"solarQA.state().cme.traceVertices>0")
         capture(page,args.out,"cme-archive-2000")
         assert page.get_by_role("link",name="Event source").is_visible()
-        archive.select_option("history-2026")
-        wait(page,"solarQA.state().cme.domain==='history-2026' && solarQA.state().cme.visible")
-        assert datetime.fromtimestamp(state(page)["cme"]["last"]/1000, timezone.utc).date().isoformat() == "2026-12-14"
+        set_date(page,"2024-05-11")
+        wait(page,"solarQA.state().cme.tracks>1 && Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<172800000")
+        page.get_by_role("button",name="Follow CME",exact=True).click()
+        wait(page,"solarQA.state().selected==='cme' && solarQA.state().cme.tracked!==null")
+        tracked = state(page)["cme"]["tracked"]
+        set_date(page,"2024-05-12")
+        wait(page,"Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<172800000")
+        assert state(page)["cme"]["tracked"] == tracked
+        page.locator("#system").click()
+        set_date(page,"2026-12-31","23:00")
+        wait(page,"solarQA.state().cme.tracks>0 && Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<172800000")
+        before_boundary = state(page)["cme"]["frame"]
+        set_date(page,"2027-01-03","12:00")
+        wait(page,f"solarQA.state().cme.visible && solarQA.state().cme.tracks>0 && solarQA.state().cme.frame>{before_boundary}")
+        assert datetime.fromtimestamp(state(page)["cme"]["last"]/1000, timezone.utc).year == 2027
         capture(page,args.out,"cme-archive-2026")
         page.locator("#wind-mode").select_option("parker")
         wait(page,"solarQA.state().wind==='parker' && solarQA.state().selected===0")
@@ -289,6 +306,8 @@ def main():
         wait(mobile,"solarQA.state().bodies.find(b=>b.id===801).texture")
         assert mobile.locator("#scrub").is_visible()
         mobile.locator("#wind-mode").select_option("cme")
+        wait(mobile,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
+        mobile.get_by_role("combobox",name="CME run").select_option("outer")
         wait(mobile,f"solarQA.state().time==={first_utc}")
         mobile.locator("#run-frame").fill("12")
         wait(mobile,"solarQA.state().cme.traceVertices>0")
@@ -297,8 +316,10 @@ def main():
         wait(mobile,"solarQA.state().selected==='cme' && solarQA.state().cme.centre!==null")
         canvas_pixels(mobile,95)
         capture(mobile,args.out,"mobile-cme")
-        mobile.get_by_role("combobox",name="CME archive year").select_option("history-2024")
-        wait(mobile,"solarQA.state().cme.domain==='history-2024' && solarQA.state().cme.visible")
+        mobile.get_by_role("combobox",name="CME run").select_option("history")
+        wait(mobile,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
+        set_date(mobile,"2024-05-11")
+        wait(mobile,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible && solarQA.state().cme.tracks>1")
         canvas_pixels(mobile,95)
         capture(mobile,args.out,"mobile-cme-archive")
         assert not failures, failures

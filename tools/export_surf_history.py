@@ -1,4 +1,4 @@
-"""Reconstruct annual equatorial SURF/HUXt speed slices from catalogued eruptions."""
+"""Export one restarted SURF/HUXt run as compact wind and per-event tracks."""
 
 import argparse
 from datetime import datetime, timezone, timedelta
@@ -11,130 +11,286 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 os.environ.setdefault("SUNPY_CONFIGDIR", str(ROOT / ".cache" / "sunpy"))
 import astropy.units as u
-from astropy.constants import m_p
 from astropy.time import Time
 import numpy as np
 from sunpy.coordinates.sun import carrington_rotation_number
-from surf.surf import ConeCME, SURF
+from surf.surf import ConeCME, SURF, add_cmes_to_input_series
 
 LON = 48
-FRAMES_PER_FILE = 16
+FRAMES = 24
+STEP = 42
 SPEED_LOG_ZERO = 1
 SPEED_LOG_STEP = .012
-WARMUP = 250
+TRACK_STEP_AU = .001
+START = datetime(2000, 1, 1, tzinfo=timezone.utc)
+LAUNCH_END = datetime(2027, 1, 1, tzinfo=timezone.utc)
+RADIAL_LIMIT_AU = 33.5
 
 
 def model_time(text):
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return dt.replace(tzinfo=dt.tzinfo or timezone.utc).astimezone(timezone.utc)
 
 
-def encode(values, zero, step):
-    raw = np.rint((np.log10(values)-zero)/step)
-    assert raw.min() >= 0 and raw.max() <= 255, (raw.min(), raw.max(), zero)
+def write_json(path, data):
+    path.write_text(json.dumps(data, separators=(",", ":"))+"\n", encoding="ascii")
+
+
+def encode(values):
+    raw = np.rint((np.log10(values)-SPEED_LOG_ZERO)/SPEED_LOG_STEP)
+    assert raw.min() >= 0 and raw.max() <= 255, (raw.min(),raw.max())
     rows = raw.astype(np.uint8)
-    delta = np.diff(rows, axis=1, prepend=np.zeros_like(rows[:, :1]))
-    assert np.array_equal(np.cumsum(delta, axis=1, dtype=np.uint8), rows)
-    return delta.tobytes()
+    return np.diff(rows,axis=1,prepend=np.zeros_like(rows[:,:1])).tobytes()
 
 
-def annual(year, events, final, out):
-    start = datetime(year, 1, 1, tzinfo=timezone.utc)
-    end = min(final, start.replace(year=year+1))
-    spin_start = start - timedelta(days=WARMUP) if year > 2000 else start
-    launch_time = lambda e: model_time(e["injection"])
-    candidates = [e for e in events if spin_start <= launch_time(e) < end]
-    cr = float(carrington_rotation_number(Time(spin_start)))
-    az = (np.arange(LON)+.5)*2*np.pi/LON
-    speed = 370+205*np.exp((np.cos(az-.35)-1)/.18)+85*np.exp((np.cos(az-3.8)-1)/.2)
-    span = (end-spin_start).total_seconds()/86400
-    with patch("surf.surf.user_data_dir", return_value=str(ROOT / ".cache" / "surf")):
-        model = SURF(v_boundary=speed*u.km/u.s, nlon=LON, cr_num=int(cr),
-                     cr_lon_init=(1-cr%1)*360*u.deg, frame="sidereal", latitude=0*u.deg,
-                     r_min=21.5*u.solRad, r_max=(32*u.AU).to(u.solRad), dr=16*u.solRad,
-                     simtime=(span+2)*u.day, dt_scale=42, v_max=4000*u.km/u.s,
-                     solver="huxt", parallel=True)
+def fill_subgrid(out, report, events):
+    """Advect unresolved cone-axis tracers through the computed HUXt wind."""
+    missing = [i for i,e in enumerate(events) if e["crossingFrame"] is None]
+    if not missing:
+        return
+    r, angles = np.array(report["r"]), np.array(report["lon"])
+    first = model_time(report["firstSample"])
+    period = report["sampleSeconds"]
+    times = np.arange(report["count"])*period
+    launches = np.array([(model_time(events[i]["injection"])-first).total_seconds() for i in missing])
+    phi = np.deg2rad([events[i]["gridLongitudeDeg"] for i in missing])
+    rays = np.argmin(np.abs(np.angle(np.exp(1j*(angles[None,:]-phi[:,None])))),axis=1)
+    dim = len(r)*len(angles)
+    ambient = []
+    for chunk in report["chunks"]:
+        data = gzip.decompress((out/chunk["file"]).read_bytes())
+        diff = np.frombuffer(data,count=chunk["count"]*dim,dtype=np.uint8).reshape(-1,len(r),len(angles))
+        ambient.append(np.cumsum(diff,axis=1,dtype=np.uint8)[:,:,rays])
+    wind = 10**(report["speedLogZero"]+report["speedLogStep"]*np.concatenate(ambient))
+    additions = {}
+    for j,event_id in enumerate(missing):
+        pos = np.array([r[0],r[0]])
+        launch = launches[j] + np.array([0,12*3600])
+        previous = launch.copy()
+        for i in range(max(0,np.searchsorted(times,launch[0])),len(times)):
+            t = times[i]
+            for _ in range(16):
+                # Substep between solver snapshots. The tracer is passive:
+                # it does not add a new disturbance to the stored speed map.
+                dt = np.maximum(0,t-previous)/(16-_)
+                mix = np.clip(1-(t-previous)/period,0,1)
+                v0 = np.interp(pos,r,wind[max(i-1,0),:,j])
+                v1 = np.interp(pos,r,wind[i,:,j])
+                pos = np.minimum(r[-1],pos+dt*(v0+(v1-v0)*mix)*u.km.to(u.AU))
+                previous += dt
+            if pos[0] >= report["targetAU"] and events[event_id]["crossingFrame"] is None:
+                events[event_id].update(crossingFrame=i,rays=1,status="subgrid passive tracer")
+            f, b = np.rint(pos/report["trackStepAU"]).astype(int)
+            if f > b or events[event_id]["crossingFrame"] == i:
+                additions.setdefault(i,[]).append((event_id,int(rays[j]),f,b))
+            if pos[1] >= r[-1]:
+                break
+        assert events[event_id]["crossingFrame"] is not None and pos[1] >= r[-1], event_id
+    for chunk in report["chunks"]:
+        start = chunk["start"]
+        size = chunk["count"]
+        if not any(i in additions for i in range(start,start+size)):
+            continue
+        path = out/chunk["file"]
+        original = gzip.decompress(path.read_bytes())
+        p = dim*size
+        merged = bytearray(original[:p])
+        for i in range(start,start+size):
+            count = int.from_bytes(original[p:p+2],"little")
+            extra = additions.get(i,[])
+            merged += (count+len(extra)).to_bytes(2,"little")
+            merged += original[p+2:p+2+count*8]
+            if extra:
+                merged += np.asarray(extra,dtype="<u2").tobytes()
+            p += 2+count*8
+        assert p == len(original)
+        path.write_bytes(gzip.compress(merged,compresslevel=6,mtime=0))
+    report.update(tracked=len(events),subgrid=len(missing))
+
+
+def neptune_limit(end):
+    """Maximum daily Neptune distance in the same JPL pack used by the viewer."""
+    root = ROOT / "data"
+    s = json.loads((root / "planets.json").read_text())["899"]
+    flat = np.fromfile(root / "planets.bin", dtype="<f8")
+    days = np.arange((end-START).days+2)
+    elapsed = (days*86400 - 43200 + 64.184 - s["start"])/s["step"]
+    piece = np.floor(elapsed).astype(int)
+    degree = s["degree"]+1
+    block = s["offset"] + piece[:,None,None]*degree*3 + np.arange(degree)[None,:,None]*3 + np.arange(3)
+    xyz = np.empty((len(days),3))
+    z = 2*(elapsed-piece)-1
+    coeffs = flat[block]
+    basis = np.polynomial.chebyshev.chebvander(z,degree-1)
+    for axis in range(3):
+        xyz[:,axis] = np.sum(basis*coeffs[:,:,axis],axis=1)
+    return float(np.linalg.norm(xyz,axis=1).max()/u.AU.to(u.km))
+
+
+def run(events, out, through, tail_days):
+    end = LAUNCH_END + timedelta(days=tail_days)
+    neptune = neptune_limit(end)
+    assert RADIAL_LIMIT_AU >= 1.1*neptune, neptune
+    events = sorted(events,key=lambda e: e["injection"])
+    first_step_seconds = (STEP-1)*(16*u.solRad/(4000*u.km/u.s)).to_value(u.s)
+    cr = float(carrington_rotation_number(Time(START - timedelta(seconds=first_step_seconds))))
+    span = (end-START).total_seconds()
+    with patch("surf.surf.user_data_dir",return_value=str(ROOT / ".cache" / "surf")):
+        # All chunks share one inertial longitude grid and one evolving wind.
+        model = SURF(nlon=LON,cr_num=int(cr),cr_lon_init=(1-cr%1)*360*u.deg,
+                     frame="sidereal",latitude=0*u.deg,r_min=21.5*u.solRad,
+                     r_max=(RADIAL_LIMIT_AU*u.AU).to(u.solRad),dr=16*u.solRad,
+                     simtime=60*u.day,dt_scale=STEP,v_max=4000*u.km/u.s,solver="huxt",parallel=True)
         origin = model.time_init.to_datetime(timezone=timezone.utc)
-        candidates = [e for e in candidates if launch_time(e) >= origin]
-        candidates.sort(key=launch_time)
-        # One tracer slot per cone, but the archive stores just the highlighted
-        # one per frame. Applicable cones feed the same radial solver.
-        cmes = [ConeCME(t_launch=(launch_time(e)-origin).total_seconds()*u.s,
-                         longitude=e["lon"]%360*u.deg, latitude=e["lat"]*u.deg,
-                         width=2*e["half"]*u.deg, v=e["speed"]*u.km/u.s,
-                         initial_height=model.r[0], cme_fixed_duration=True, fixed_duration=12*u.h,
-                         cme_density=600*m_p/u.cm**3, cme_temperature=1e6*u.K)
-                for e in candidates]
-        model.solve(cmes)
-    radius = model.r.to_value(u.AU)
-    frame_time = (origin-start).total_seconds() + model.time_out.to_value(u.s)
-    # Keep the adjacent endpoint samples to cover the entire requested year.
-    lo = max(0, int(np.searchsorted(frame_time, 0, side="right"))-1)
-    hi = min(len(frame_time), int(np.searchsorted(frame_time, (end-start).total_seconds()))+1)
-    records = slice(lo, hi)
-    speed = model.v_grid[records].to_value(u.km/u.s)
-    tracers = (model.cme_particles_r[:, records].value*u.km).to_value(u.AU)
-    assert np.isfinite(speed).all() and speed.min() > 0 and radius[-1] >= 32, (year,speed.min())
-    picked = np.full(hi-lo, -1, dtype=int)
-    picked_tracer = np.full((hi-lo, 2, LON), np.nan, dtype="<f4")
-    strength = np.array([e["speed"] for e in candidates], dtype=float)
-    for i, offset in enumerate(frame_time[records]):
-        slab = tracers[:, i]
-        if not len(slab):
-            break
-        lag = np.array([(start+timedelta(seconds=float(offset))-launch_time(e)).total_seconds()/86400
-                        for e in candidates])
-        had_plasma = np.any((slab[:, 0] > radius[0]) & (slab[:, 0] < radius[-1]), axis=1)
-        score = np.where(had_plasma, strength*np.exp(-np.maximum(lag, 0)/24), -1)
-        winner = int(np.argmax(score))
-        if score[winner] > 0:
-            picked[i] = winner
-            picked_tracer[i] = slab[winner]
-    chunks = []
-    for i in range(0, hi-lo, FRAMES_PER_FILE):
-        count = min(FRAMES_PER_FILE, hi-lo-i)
-        ix = slice(i, i+count)
-        fields = (encode(speed[ix], SPEED_LOG_ZERO, SPEED_LOG_STEP), picked_tracer[ix].tobytes())
-        data = b"".join(fields)
-        filename = f"history-{year}-{i//FRAMES_PER_FILE:02}.bin.gz"
-        (out / filename).write_bytes(gzip.compress(data, compresslevel=6, mtime=0))
-        chunks.append(dict(file=filename, start=i, count=count))
-    details = []
-    keep = {}
-    for key in sorted(set(picked) - {-1}):
-        keep[key] = len(details)
-        details.append({**candidates[key], "gridLongitudeDeg": model.cmes[key].longitude_surf.to_value(u.deg)})
-    report = dict(domain=f"history-{year}", r=radius.tolist(), lon=model.lon.to_value(u.rad).tolist(),
-                  days=(frame_time[records]/86400).tolist(), first=start.isoformat(), last=end.isoformat(),
-                  orientationUtc=origin.isoformat(), format="delta-log-u8-speed", framesPerFile=FRAMES_PER_FILE,
-                  speedLogZero=SPEED_LOG_ZERO, speedLogStep=SPEED_LOG_STEP,
-                  events=details, frameEvents=[keep.get(k, -1) for k in picked],
-                  count=sum(start <= model_time(e["first"]) < end for e in events), chunks=chunks)
-    (out / f"history-{year}.json").write_text(json.dumps(report, separators=(",", ":")), encoding="ascii")
-    size = sum((out / part["file"]).stat().st_size for part in chunks)/1e6
-    print(f"{year}: {hi-lo} frames, {report['count']} eruptions (+ lead-in), {size:.2f} MB", flush=True)
+        dt = model.dt.to_value(u.s)
+        sample = STEP*dt
+        offset = (origin-START).total_seconds()
+        period = model.rotation_period.to_value(u.s)
+        angles = model.lon.to_value(u.rad)
+        r = model.r.to_value(u.AU)
+        km_to_au = u.km.to(u.AU)
+        outer = r[-1]
+        # Earth's initial HEEQ projection defines zero. Correct the input
+        # longitudes by Earth's inertial orbital displacement at injection.
+        launch = np.array([(model_time(e["injection"])-origin).total_seconds() for e in events])
+        from surf.surf import Observer
+        earth = Observer("EARTH",Time([origin]+[model_time(e["injection"]) for e in events]))
+        correction = (earth.lon_hae-earth.lon_hae[0]).to_value(u.deg)[1:]
+        cones = [ConeCME(t_launch=max(0,launch[i])*u.s,longitude=e["lon"]%360*u.deg,
+                         latitude=e["lat"]*u.deg,width=2*e["half"]*u.deg,v=e["speed"]*u.km/u.s,
+                         initial_height=model.r[0],cme_fixed_duration=True,fixed_duration=12*u.h)
+                 for i,e in enumerate(events)]
+        for cone,e,d in zip(cones,events,correction):
+            cone.longitude_surf = ((e["lon"]+d)%360)*u.deg
+            e["gridLongitudeDeg"] = float(cone.longitude_surf.to_value(u.deg))
+        params = np.array([c.parameter_array(model) for c in cones])
+        model._defer_cme_coordinate_tracking = True
+        total = int(np.ceil((span-offset)/sample))+1
+        state = None
+        started = np.zeros(len(events),dtype=bool)
+        reached = np.full(len(events),-1,dtype=int)
+        tails = np.zeros(len(events),dtype=bool)
+        track_lons = [set() for _ in events]
+        chunks = []
+        active = np.array([],dtype=int)
+        for first in range(0,total,FRAMES):
+            count = min(FRAMES,total-first)
+            first_step = first*STEP
+            # Solver snapshots are taken after STEP updates. Use exactly
+            # count*STEP updates, then carry its final (unrounded) state.
+            model._set_time_grid(simtime=((count*STEP-1)*dt)*u.s)
+            model.nt_out = count
+            local = np.arange(-round(model.buffertime.to_value(u.s)/dt),count*STEP)*dt
+            model.model_time = local*u.s
+            model.time_out = np.arange(count)*sample*u.s
+            absolute = local+first_step*dt
+            injecting = np.flatnonzero((launch < absolute[-1]+dt) & (launch+12*3600 >= absolute[0]))
+            previous = active
+            active = np.union1d(active,injecting)
+            if state is not None:
+                shape = (len(active),2,LON)
+                next_r, next_v = np.full(shape,np.nan),np.full(shape,np.nan)
+                pos = np.searchsorted(active,previous)
+                next_r[pos],next_v[pos] = state["cme_r"],state["cme_v"]
+                model.set_initial_state({"v":state["v"],"cme_r":next_r,"cme_v":next_v})
+                model.nt_out = count
+                model.model_time,model.time_out = local*u.s,np.arange(count)*sample*u.s
+            lon = angles[None,:]-2*np.pi*absolute[:,None]/period
+            wind = 370+205*np.exp((np.cos(lon-.35)-1)/.18)+85*np.exp((np.cos(lon-3.8)-1)/.2)
+            flags = np.zeros_like(wind,dtype=int)
+            if len(injecting):
+                injection_params = params[injecting]
+                mapping = np.r_[0,np.searchsorted(active,injecting)+1]
+                for j,angle in enumerate(angles):
+                    wind[:,j],slot,_,_ = add_cmes_to_input_series(wind[:,j],absolute,angle,
+                        model.r[0].to_value(u.km),injection_params,0)
+                    flags[:,j] = mapping[slot.astype(int)]
+            model.input_v_ts,model.input_v_ts_flag = wind*u.km/u.s,True
+            model.input_iscme_ts,model.input_iscme_ts_flag = flags,True
+            model._chunk_n_cme = len(active)
+            model.v_grid = model._zeros_grid(model.kms)
+            model.solve([])
+            speed = model.v_grid.to_value(u.km/u.s)
+            assert np.isfinite(speed).all() and speed.min() > 0
+            tracers = model.cme_particles_r.value*km_to_au
+            payload = bytearray(encode(speed))
+            for i in range(count):
+                front,rear = tracers[:,i,0],tracers[:,i,1]
+                started[active] |= np.any(np.isfinite(front),axis=1)
+                hit = np.any(front >= RADIAL_LIMIT_AU,axis=1)
+                new_crossing = hit & (reached[active] < 0)
+                new = active[new_crossing]
+                reached[new] = first+i
+                tracks = np.argwhere(np.isfinite(front) & (front > r[0]) &
+                                     (~np.isfinite(rear) | (rear < outer-1e-5) |
+                                      (new_crossing[:,None] & (front >= RADIAL_LIMIT_AU))))
+                limits = np.column_stack((active[tracks[:,0]],tracks[:,1],
+                    np.rint(front[tuple(tracks.T)]/TRACK_STEP_AU),
+                    np.where(np.isfinite(rear[tuple(tracks.T)]),
+                             np.rint(rear[tuple(tracks.T)]/TRACK_STEP_AU),65535))).astype("<u2")
+                for event,j in limits[:,:2]:
+                    track_lons[event].add(int(j))
+                payload += np.array([len(limits)],dtype="<u2").tobytes()+limits.tobytes()
+            # Do not retain old tracer slots once their entire tail has left.
+            # Keep a still-injecting or not-yet-complete pulse across the restart.
+            rr = np.stack([model._final_cme_r_state[j] for j in range(LON)],axis=-1)
+            vv = np.stack([model._final_cme_v_state[j] for j in range(LON)],axis=-1)
+            tail = rr[:,1]*km_to_au
+            finished = np.any(np.isfinite(tail),axis=1) & np.all(~np.isfinite(tail) | (tail >= outer-1e-5),axis=1)
+            tails[active[finished]] = True
+            live = ~finished & (np.any(np.isfinite(rr[:,0]),axis=1) | (launch[active]+12*3600 > absolute[-1]))
+            active = active[live]
+            state = {"v":np.column_stack([model._final_v_state[j] for j in range(LON)]),
+                     "cme_r":rr[live],"cme_v":vv[live]}
+            model._set_time_grid(buffertime=0*u.s)
+            file = f"continuous-{first//FRAMES:03}.bin.gz"
+            (out/file).write_bytes(gzip.compress(payload,compresslevel=6,mtime=0))
+            chunks.append(dict(file=file,start=first,count=count))
+            if first//FRAMES%12 == 0 or first+count == total:
+                print(f"{first+count}/{total} snapshots, {np.count_nonzero(reached>=0)} outer crossings",flush=True)
+    assert np.all((reached >= 0) | ~started), np.flatnonzero(started & (reached < 0))
+    assert np.all(tails | ~started), np.flatnonzero(started & ~tails)
+    for i,e in enumerate(events):
+        frame = int(reached[i])
+        e["crossingFrame"] = frame if frame >= 0 else None
+        e["rays"] = len(track_lons[i])
+        e["status"] = "tracked" if frame >= 0 else "no resolved equatorial injection"
+    first_utc = origin + timedelta(seconds=(STEP-1)*dt)
+    report = dict(domain="history",format="delta-log-u8-tracks",first=START.isoformat(),
+                  launchEnd=LAUNCH_END.isoformat(),last=end.isoformat(),catalogThrough=through.isoformat(),
+                  firstSample=first_utc.isoformat(),sampleSeconds=sample,count=total,framesPerFile=FRAMES,
+                  orientationUtc=origin.isoformat(),r=r.tolist(),lon=angles.tolist(),
+                  maxNeptuneAU=neptune,targetAU=RADIAL_LIMIT_AU,trackStepAU=TRACK_STEP_AU,
+                  speedLogZero=SPEED_LOG_ZERO,speedLogStep=SPEED_LOG_STEP,chunks=chunks,
+                  tracked=int(np.count_nonzero(reached>=0)),catalogEntries=len(events))
+    write_catalog(out,events)
+    write_json(out/"continuous.json",report)
+    print(f"{report['tracked']}/{len(events)} to {RADIAL_LIMIT_AU} AU; model grid {outer:.3f} AU; Neptune max {neptune:.3f} AU",flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--first", type=int, default=2000)
-    parser.add_argument("--end", type=model_time, required=True)
-    parser.add_argument("--resume", action="store_true")
-    args = parser.parse_args()
-    end = args.end.replace(tzinfo=timezone.utc)
-    events = json.loads((ROOT / ".cache" / "cme-catalog" / "events.json").read_text(encoding="utf-8"))
-    out = ROOT / "data" / "surf-history"
-    out.mkdir(exist_ok=True)
-    for year in range(args.first, end.year+1):
-        if not args.resume or not (out / f"history-{year}.json").exists():
-            annual(year, events, end, out)
-    years = sorted(int(path.stem.split("-")[-1]) for path in out.glob("history-*.json"))
-    catalog = [e for e in events if years[0] <= model_time(e["first"]).year <= years[-1]]
-    index = dict(years=years, through=end.isoformat(), catalogEntries=len(catalog),
-                 coneFits=sum(e["method"] == "DONKI cone fit" for e in catalog))
-    stored_inputs = json.dumps(catalog, separators=(",", ":")).encode("utf-8")
-    (out / "catalog-inputs.json.gz").write_bytes(gzip.compress(stored_inputs, compresslevel=6, mtime=0))
-    (out / "index.json").write_text(json.dumps(index, indent=2)+"\n", encoding="ascii")
+def write_catalog(out, events):
+    catalog = gzip.compress(json.dumps(events,separators=(",",":")).encode(),compresslevel=6,mtime=0)
+    (out / "continuous-events.json.gz").write_bytes(catalog)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--through",type=model_time,required=True)
+    parser.add_argument("--tail-days",type=int,default=275)
+    parser.add_argument("--tracks-only",action="store_true")
+    args = parser.parse_args()
+    path = ROOT / "data" / "surf-continuous"
+    path.mkdir(exist_ok=True)
+    if not args.tracks_only:
+        fetched = ROOT / ".cache" / "cme-catalog" / "events.json"
+        catalog = path/"catalog-inputs.json.gz"
+        payload = fetched.read_bytes() if fetched.exists() else gzip.decompress(catalog.read_bytes())
+        data = [e for e in json.loads(payload) if model_time(e["first"]) <= args.through]
+        catalog.write_bytes(gzip.compress(json.dumps(data,separators=(",",":")).encode(),compresslevel=6,mtime=0))
+        run(data,path,args.through,args.tail_days)
+    meta = json.loads((path/"continuous.json").read_text())
+    data = json.loads(gzip.decompress((path/"continuous-events.json.gz").read_bytes()))
+    fill_subgrid(path,meta,data)
+    write_catalog(path,data)
+    write_json(path/"continuous.json",meta)
+    print(f"{meta['tracked']}/{len(data)} tracked ({meta.get('subgrid',0)} subgrid)",flush=True)
