@@ -83,6 +83,62 @@ def set_date(page, date, hour="12:00"):
     wait(page, f"solarQA.state().renderedTime === {ms}")
 
 
+def check_fields_and_lock(page, out):
+    requests = []
+    page.on("request", lambda request: requests.append(request.url)
+            if request.url.endswith("/magnetic-fields.json") else None)
+    field = page.get_by_role("button", name="Magnetic field", exact=True)
+    lock = page.get_by_role("button", name="Lock view to parent planet", exact=True)
+    assert lock.is_disabled()
+    target(page, 699)
+    assert not requests and not state(page)["magneticOn"]
+    wait(page, "solarQA.state().bodies.find(b=>b.id===699).texture")
+    off = canvas_image(page)
+    field.click()
+    wait(page, "solarQA.state().magnetic?.visible")
+    assert state(page)["magnetic"]["lines"] == 24
+    on = canvas_image(page)
+    assert sum(ImageChops.subtract(on, off).histogram()[20:]) > 100
+    capture(page, out, "saturn-magnetic-field")
+    target(page, 799)
+    assert state(page)["magnetic"]["name"] == "Voyager Q3"
+    assert len(requests) == 1
+    target(page, 699)
+    field.click()
+    wait(page, "!solarQA.state().magnetic.visible")
+    target(page, 606)
+    lock.click()
+    wait(page, "solarQA.state().parentLocked")
+    canvas_image(page)
+    parent = state(page)["parentScreen"][:2]
+    assert max(map(abs, parent)) < .9, parent
+    capture(page, out, "titan-locked")
+    start = state(page)
+    set_date(page, "2026-12-19")
+    wait(page, "solarQA.state().bodies.find(b=>b.id===606).visible")
+    canvas_image(page)
+    afterward = state(page)
+    assert afterward["target"] != start["target"]
+    assert max(abs(a-b) for a,b in zip(parent, afterward["parentScreen"][:2])) < 1e-6
+    page.keyboard.press("ArrowRight")
+    canvas_image(page)
+    parent = state(page)["parentScreen"][:2]
+    assert parent != afterward["parentScreen"][:2]
+    set_date(page, "2030-01-01")
+    wait(page, "solarQA.state().bodies.find(b=>b.id===606).visible")
+    canvas_image(page)
+    assert max(abs(a-b) for a,b in zip(parent, state(page)["parentScreen"][:2])) < 1e-6
+    page.get_by_role("button", name="True scale").click()
+    wait(page, "!solarQA.state().overview")
+    canvas_image(page)
+    assert max(abs(a-b) for a,b in zip(parent, state(page)["parentScreen"][:2])) < 1e-6
+    lock.click()
+    assert not state(page)["parentLocked"]
+    page.get_by_role("button", name="Overview", exact=True).click()
+    wait(page, "solarQA.state().overview")
+    set_date(page, "2026-12-14")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url")
@@ -108,6 +164,7 @@ def main():
         assert sum(b["line"] for b in s["bodies"]) == 8
         canvas_pixels(page)
         capture(page, args.out, "overview")
+        check_fields_and_lock(page, args.out)
         target(page, 599)
         set_date(page, "2015-01-24", "06:28")
         wait(page, "solarQA.state().bodies.filter(b=>[599,501,502,503,504].includes(b.id)).every(b=>b.visible && b.texture)")
@@ -400,9 +457,21 @@ def main():
         assert mobile.evaluate("document.documentElement.scrollWidth === innerWidth")
         canvas_pixels(mobile,90)
         capture(mobile,args.out,"mobile-earth")
+        mobile.get_by_role("button", name="Magnetic field", exact=True).tap()
+        wait(mobile, "solarQA.state().magnetic?.visible")
+        canvas_pixels(mobile, 90)
+        capture(mobile, args.out, "mobile-earth-field")
+        mobile.get_by_role("button", name="Magnetic field", exact=True).tap()
         mobile.get_by_role("button", name="Expand objects").click()
+        mobile.locator("#search").fill("Titan")
+        target(mobile,606)
+        mobile.get_by_role("button", name="Lock view to parent planet", exact=True).tap()
+        canvas_image(mobile)
+        assert max(map(abs, state(mobile)["parentScreen"][:2])) < .9
+        capture(mobile, args.out, "mobile-titan-locked")
         mobile.locator("#search").fill("Triton")
         target(mobile,801)
+        assert not state(mobile)["parentLocked"]
         wait(mobile,"solarQA.state().bodies.find(b=>b.id===801).texture")
         assert mobile.locator("#scrub").is_visible()
         mobile.locator("#wind-mode").select_option("cme")
@@ -430,7 +499,7 @@ def main():
         capture(mobile,args.out,"mobile-cme-outlines")
         assert not failures, failures
         browser.close()
-    print("Desktop/mobile WebGL, ring and moon shadows, animated Sun, ephemerides, Parker flow, and CME tracking passed.")
+    print("Desktop/mobile WebGL, magnetic fields, parent lock, shadows, Sun, ephemerides, Parker flow, and CME tracking passed.")
 
 
 if __name__ == "__main__":

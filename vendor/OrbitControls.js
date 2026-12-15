@@ -174,7 +174,9 @@ class OrbitControls extends EventDispatcher {
 			const offset = new Vector3();
 
 			// so camera.up is the orbit axis
-			const quat = new Quaternion().setFromUnitVectors( object.up, new Vector3( 0, 1, 0 ) );
+			const yUp = new Vector3( 0, 1, 0 );
+			const lastUp = object.up.clone();
+			const quat = new Quaternion().setFromUnitVectors( lastUp, yUp );
 			const quatInverse = quat.clone().invert();
 
 			const lastPosition = new Vector3();
@@ -186,6 +188,14 @@ class OrbitControls extends EventDispatcher {
 			return function update( deltaTime = null ) {
 
 				const position = scope.object.position;
+				// The viewer can switch the orbit axis to a moon's moving orbital pole.
+				if ( ! lastUp.equals( scope.object.up ) ) {
+
+					lastUp.copy( scope.object.up );
+					quat.setFromUnitVectors( lastUp, yUp );
+					quatInverse.copy( quat ).invert();
+
+				}
 
 				offset.copy( position ).sub( scope.target );
 

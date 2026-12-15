@@ -117,6 +117,15 @@ finite solar disk; the projected oblate primary shadows its rings. Thin
 ring bands have illustrative opacities, with the Cassini Division left open.
 The Sun's animated surface, corona and prominences are procedural.
 
+## Magnetic fields
+
+The body-fixed traces are reused from the
+[Russell-McPherron viewer](https://github.com/odonoghuespace/russell-mcpherron/tree/8786d58).
+Earth uses IGRF-14 (2025); Jupiter Juno JRM33; Saturn Cassini 11;
+Uranus Voyager Q3; and Neptune Voyager O8. Arrows follow the field from
+the original model traces. The same model rotates with each planet on all
+dates; the lines do not include solar-wind distortion or secular variation.
+
 ## Reproduce
 
 ```sh

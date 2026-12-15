@@ -5,6 +5,7 @@ import { DAY, DEG, START, END, clamp, wrap, epochSeconds, attitude, toWorld,
 import { makeWind } from './wind.js';
 import { createSun } from './sun.js';
 import { makeShadows, ringRanges } from './shadows.js';
+import { makeMagneticFields } from './magnetic.js';
 
 const $ = id => document.getElementById(id);
 const scene = new T.Scene();
@@ -22,7 +23,9 @@ const requestedDate = query.get('date');
 if (requestedDate && Number.isFinite(Date.parse(requestedDate))) time = clamp(Date.parse(requestedDate), START, END);
 let selected = 0, overview = true, orbitsOn = true, axesOn = false, shadowsOn = true, playing = false;
 let catalog, planets, renderer, controls, wind, stamp = null, frameFit = false, renderedTime;
-let sun, shadows;
+let sun, shadows, magnetic;
+let magneticOn = false, parentLocked = false, lockReady = false;
+let orbitDistance, lastOrbitDistance;
 let zoomScale = 1;
 let frameSystemWhenReady = false, factsStamp = '';
 const views = new Map(), bodies = new Map(), openSystems = new Set();
@@ -32,6 +35,10 @@ const xAxis = new T.Vector3(), yAxis = new T.Vector3(), zAxis = new T.Vector3();
 const basis = new T.Matrix4();
 const target = new T.Vector3(), lastTarget = new T.Vector3();
 const cmePoint = new T.Vector3();
+const worldUp = new T.Vector3(0,1,0);
+const orbitRadial = new T.Vector3(), orbitNormal = new T.Vector3(), orbitSide = new T.Vector3();
+const orbitVelocity = new T.Vector3(), orbitBasis = new T.Matrix4();
+const orbitFrame = new T.Quaternion(), lastOrbitFrame = new T.Quaternion(), orbitTurn = new T.Quaternion();
 const fmt = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const dateText = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric',
@@ -100,6 +107,28 @@ function activeSystem() {
   const body = bodies.get(selected);
   if (!body) return 0;
   return body.parent && body.parent !== 10 ? body.parent : body.id;
+}
+
+function moonParent() {
+  const parent = bodies.get(selected)?.parent;
+  return parent && parent !== 10 ? views.get(parent) : null;
+}
+
+function updateFieldButton() {
+  const id = activeSystem();
+  $('magnetic').disabled = !magnetic.supports(id) && !magneticOn;
+  magnetic.show(magneticOn ? id : null);
+  const model = magnetic.state(id);
+  $('magnetic').title = model?.visible ? `Magnetic field: ${model.name}` :
+    magnetic.supports(id) ? 'Toggle magnetic field' : 'No magnetic field model for this selection';
+}
+
+function updateLockButton() {
+  const parent = moonParent();
+  const lock = $('parent-lock');
+  lock.disabled = !parent || !views.get(selected)?.group.visible;
+  lock.setAttribute('aria-pressed', String(parentLocked));
+  lock.title = parent ? `Keep ${parent.body.name} fixed in the view` : 'Select a moon to lock its parent in view';
 }
 
 function requestPack(system, year) {
@@ -289,6 +318,22 @@ function drawOrbit(view, pack, et, parent, stretch) {
   view.line.visible = orbitsOn;
 }
 
+function updateOrbitFrame(moon, pack, et) {
+  const here = packPosition(pack, moon.body.id, et);
+  const before = packPosition(pack, moon.body.id, et-60) ?? here;
+  const after = packPosition(pack, moon.body.id, et+60) ?? here;
+  if (!before || !after) return false;
+  putVector(orbitVelocity, after, 1).sub(putVector(scratch,before,1));
+  orbitRadial.subVectors(moon.physical,moonParent().physical);
+  orbitDistance = orbitRadial.length();
+  orbitRadial.divideScalar(orbitDistance);
+  orbitNormal.crossVectors(orbitRadial,orbitVelocity).normalize();
+  if (orbitNormal.lengthSq() < .5) return false;
+  orbitSide.crossVectors(orbitRadial,orbitNormal).normalize();
+  orbitFrame.setFromRotationMatrix(orbitBasis.makeBasis(orbitRadial,orbitNormal,orbitSide));
+  return true;
+}
+
 function updateState() {
   const et = epochSeconds(time, catalog.leap), year = chunkYear(time);
   const system = activeSystem();
@@ -340,8 +385,10 @@ function updateState() {
   }
   shadows.update(views,shadowsOn);
   wind.update(time, attitude(bodies.get(10).orientation, et, catalog.matrix));
+  updateLockButton();
   if (selected === CME) return;
   const item = views.get(selected);
+  if (parentLocked && !item?.group.visible) return;
   if (item?.group.visible) {
     target.copy(item.world);
   } else if (item) {
@@ -349,6 +396,7 @@ function updateState() {
   } else {
     target.set(0,0,0);
   }
+  const haveOrbitFrame = parentLocked && item?.group.visible && updateOrbitFrame(item,active,et);
   if (frameSystemWhenReady && active) {
     frameSystemWhenReady = false;
     frameFit = false;
@@ -358,16 +406,31 @@ function updateState() {
     zoomScale = 1;
     frameCamera();
   } else {
-    focusOffset.subVectors(target, lastTarget);
-    if (zoomScale !== 1) {
-      camera.position.sub(lastTarget).multiplyScalar(zoomScale).add(target);
-      controls.target.sub(lastTarget).multiplyScalar(zoomScale).add(target);
+    if (haveOrbitFrame || zoomScale !== 1) {
+      orbitTurn.identity();
+      let scale = zoomScale;
+      if (haveOrbitFrame) {
+        if (lockReady) {
+          orbitTurn.copy(lastOrbitFrame).invert().premultiply(orbitFrame);
+          // Preserve the parent's projection through eccentric orbits as well as rotation.
+          scale *= orbitDistance/lastOrbitDistance;
+        }
+        camera.up.copy(orbitNormal);
+      }
+      camera.position.sub(lastTarget).multiplyScalar(scale).applyQuaternion(orbitTurn).add(target);
+      controls.target.sub(lastTarget).multiplyScalar(scale).applyQuaternion(orbitTurn).add(target);
       zoomScale = 1;
     } else {
+      focusOffset.subVectors(target, lastTarget);
       camera.position.add(focusOffset);
       controls.target.add(focusOffset);
     }
     lastTarget.copy(target);
+  }
+  if (haveOrbitFrame) {
+    lastOrbitFrame.copy(orbitFrame);
+    lastOrbitDistance = orbitDistance;
+    lockReady = true;
   }
   const dataStamp = `${selected}/${Math.floor(time/30000)}/${!!active}`;
   if (dataStamp !== factsStamp) {
@@ -429,6 +492,15 @@ function frameCamera(top = false, moons = false) {
     const lit = target.clone().negate().normalize();
     if (lit.lengthSq() > .5) direction.copy(lit).add(new T.Vector3(.2,.48,.2)).normalize();
   }
+  if (parentLocked && lockReady) {
+    camera.up.copy(orbitNormal);
+    if (top) direction.copy(orbitNormal).addScaledVector(orbitRadial,.001).normalize();
+    else {
+      if (mobile) distance *= 1.3;
+      direction.copy(orbitRadial).addScaledVector(orbitNormal,.08)
+        .addScaledVector(orbitSide,-Math.min(.28,.28*camera.aspect)).normalize();
+    }
+  }
   camera.position.copy(controls.target).addScaledVector(direction, distance);
   lastTarget.copy(target);
   controls.update();
@@ -443,6 +515,10 @@ function choose(id,track=null) {
     wind.setTracking(false);
   }
   const hadFocus = document.activeElement?.classList.contains('body-button');
+  if (id !== selected) {
+    parentLocked = lockReady = false;
+    camera.up.copy(worldUp);
+  }
   selected = id;
   zoomScale = 1;
   frameFit = true;
@@ -453,6 +529,7 @@ function choose(id,track=null) {
   if (system && bodies.get(system).moons.length) openSystems.add(system);
   $('frame-moons').disabled = !bodies.get(system)?.moons.length;
   $('cme-follow').setAttribute('aria-pressed',String(id === CME));
+  updateFieldButton();
   catalogUI();
   if (hadFocus) document.querySelector(`.body-button[data-body="${id}"]`)?.focus();
   setTime(time);
@@ -552,10 +629,12 @@ function navigate(key, shift) {
     delta.multiplyScalar(dist*.038 * (key === 'ArrowLeft' || key === 'ArrowDown' ? -1 : 1));
     controls.target.add(delta);
   } else {
+    orbitTurn.setFromUnitVectors(camera.up,worldUp);
+    v.applyQuaternion(orbitTurn);
     const s = new T.Spherical().setFromVector3(v);
     if (key === 'ArrowLeft' || key === 'ArrowRight') s.theta += key === 'ArrowLeft' ? -.095 : .095;
     else s.phi = clamp(s.phi+(key === 'ArrowUp' ? -.095 : .095), .006, Math.PI-.006);
-    v.setFromSpherical(s);
+    v.setFromSpherical(s).applyQuaternion(orbitTurn.invert());
   }
   camera.position.copy(controls.target).add(v);
   controls.update();
@@ -623,6 +702,36 @@ function bind() {
     shadowsOn = !shadowsOn;
     $('shadows').setAttribute('aria-pressed',String(shadowsOn));
   };
+  $('magnetic').onclick = async () => {
+    magneticOn = !magneticOn;
+    $('magnetic').setAttribute('aria-pressed', String(magneticOn));
+    updateFieldButton();
+    if (!magneticOn) return;
+    try {
+      await magnetic.load();
+      updateFieldButton();
+    } catch (error) {
+      magneticOn = false;
+      $('magnetic').setAttribute('aria-pressed', 'false');
+      updateFieldButton();
+      notice(`Magnetic field model unavailable: ${error.message}`);
+    }
+  };
+  $('parent-lock').onclick = () => {
+    if (parentLocked) {
+      parentLocked = lockReady = false;
+      camera.up.copy(worldUp);
+      controls.update();
+    } else {
+      const pack = packs.get(`${activeSystem()}-${chunkYear(time)}`);
+      if (!pack || !updateOrbitFrame(views.get(selected),pack,epochSeconds(time,catalog.leap))) return;
+      parentLocked = lockReady = true;
+      lastOrbitFrame.copy(orbitFrame);
+      lastOrbitDistance = orbitDistance;
+      frameCamera();
+    }
+    updateLockButton();
+  };
   for (const btn of document.querySelectorAll('[data-scale]')) btn.onclick = () => {
     const next = btn.dataset.scale === 'overview';
     if (next === overview) return;
@@ -689,6 +798,7 @@ async function main() {
   shadows = makeShadows(T,bodies.get(10).radii[0]/catalog.auKm);
   // The centered meridian of an east-positive map is +X; east lies toward -Z.
   for (const body of catalog.bodies) createBody(body, sphere);
+  magnetic = makeMagneticFields(T, views);
   wind = makeWind(T, scene, catalog.auKm, (mode, enterEvent) => {
     if ((mode === 'cme' && (enterEvent || !selected)) || (mode !== 'cme' && selected === CME)) choose(0);
     stamp = null;
@@ -742,6 +852,8 @@ async function main() {
     },
     state: () => ({time, renderedTime, selected, overview, target:target.toArray(), camera:camera.position.toArray(),
       controlsTarget:controls.target.toArray(), count:views.size, orbitsOn, axesOn, playing,
+      parentLocked, parentScreen:moonParent()?.world.clone().project(camera).toArray() ?? null,
+      magneticOn, magnetic:magnetic.state(activeSystem()),
       renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState, shadowsOn,
       cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,

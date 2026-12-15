@@ -15,6 +15,11 @@ catalog of planetary satellites.
 - **Shadows** shows ring shadows, planetary shadows on the rings, and
   eclipses by the moons. The Sun has an animated procedural surface, corona
   and prominences.
+- **Magnetic field** shows the internal field of Earth, Jupiter, Saturn,
+  Uranus or Neptune when following the planet or one of its moons.
+- **Lock view to parent planet** follows a moon in its rotating orbital frame.
+  The camera starts with the planet in the background; drag, pan and zoom to
+  reframe. Turning it off goes back to an inertial viewing direction.
 - **Overview** enlarges unfocused bodies for visibility. In a focused planet
   system, the planet, its rings, moons and moon orbits enlarge together.
   **True scale** uses physical radii and distances. It is normal for unfocused

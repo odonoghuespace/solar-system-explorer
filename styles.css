@@ -114,11 +114,12 @@ input[type=range] { accent-color: var(--accent); width: 100%; margin: 3px 0; dis
   .date-fields { grid-column: 1 / -1; justify-content: flex-end; }
   #date-label { justify-self: end; }
 }
-@media (max-width: 490px) {
+@media (max-width: 520px) {
   h1 { font-size: .98rem; }
   #catalog { width: 148px; }
   #scene-controls { gap: 5px; }
-  #inspector { width: 150px; top: 138px; bottom: auto; }
+  .view-buttons { display: grid; grid-template-columns: repeat(4, 35px); }
+  #inspector { width: 150px; top: 175px; bottom: auto; }
   #inspector #facts, #inspector #object-source { display: none; }
   #wind { width: 150px; bottom: 132px; grid-template-columns: 1fr; }
   #wind select { width: 100%; }
