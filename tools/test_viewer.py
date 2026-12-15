@@ -1,12 +1,13 @@
 """Playwright checks against a local or deployed Solar System Explorer."""
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import io
 from pathlib import Path
 from urllib.parse import urljoin
 
-from PIL import Image, ImageStat
+from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import sync_playwright
 
 
@@ -51,6 +52,28 @@ def capture(page, out, name):
     assert max(dev) > 8, (name, dev)
 
 
+def canvas_image(page):
+    data = page.evaluate("""async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return document.querySelector('#scene canvas').toDataURL().split(',')[1];
+    }""")
+    return Image.open(io.BytesIO(base64.b64decode(data))).convert("L")
+
+
+def check_shadow_pixels(page, out, name, minimum):
+    toggle = page.get_by_role("button", name="Shadows", exact=True)
+    wait(page, "solarQA.state().shadowsOn")
+    shaded = canvas_image(page)
+    capture(page, out, name)
+    toggle.click()
+    wait(page, "!solarQA.state().shadowsOn")
+    lit = canvas_image(page)
+    darkened = sum(ImageChops.subtract(lit, shaded).histogram()[8:])
+    assert darkened >= minimum, (name, darkened)
+    toggle.click()
+    wait(page, "solarQA.state().shadowsOn")
+
+
 def set_date(page, date, hour="12:00"):
     page.locator("#day").fill(date)
     page.locator("#time").fill(hour)
@@ -85,8 +108,24 @@ def main():
         assert sum(b["line"] for b in s["bodies"]) == 8
         canvas_pixels(page)
         capture(page, args.out, "overview")
+        target(page, 599)
+        set_date(page, "2015-01-24", "06:28")
+        wait(page, "solarQA.state().bodies.filter(b=>[599,501,502,503,504].includes(b.id)).every(b=>b.visible && b.texture)")
+        moons = lambda: set(body(state(page), 599)["shadowCasters"])
+        assert moons() == {501, 502, 504}
+        check_shadow_pixels(page, args.out, "jupiter-transit", 15)
+        page.get_by_role("button", name="True scale").click()
+        wait(page, "!solarQA.state().overview && solarQA.state().bodies.find(b=>b.id===599).radius<.0005")
+        assert moons() == {501, 502, 504}
+        page.get_by_role("button", name="Overview", exact=True).click()
+        wait(page, "solarQA.state().overview && solarQA.state().bodies.find(b=>b.id===599).radius>.001")
         target(page, 699)
-        wait(page, "solarQA.state().bodies.find(b => b.id===606).texture")
+        set_date(page, "2004-05-10")
+        wait(page, "solarQA.state().bodies.find(b=>b.id===699).texture")
+        assert not body(state(page), 699)["shadowCasters"]
+        check_shadow_pixels(page, args.out, "saturn-ring-shadow", 250)
+        set_date(page, "2026-12-14")
+        wait(page, "solarQA.state().bodies.find(b => b.id===606).line && solarQA.state().bodies.find(b => b.id===606).texture")
         base = state(page)
         assert body(base,606)["line"] and body(base,602)["visible"]
         assert max(abs(a-b) for a,b in zip(base["controlsTarget"],base["target"])) < 1e-12
@@ -341,6 +380,20 @@ def main():
         mobile = browser.new_page(viewport={"width":390,"height":844}, has_touch=True, is_mobile=True, device_scale_factor=1)
         mobile.on("pageerror", lambda error: failures.append(str(error)))
         mobile.on("response", lambda r: failures.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+        mobile.on("console", lambda msg: failures.append(msg.text) if msg.type == "error" else None)
+        mobile.goto(urljoin(url, "?qa&body=Sun&date=2026-12-14T12:00:00Z"))
+        wait(mobile, "window.solarQA && solarQA.state().selected===10")
+        mobile.get_by_role("button", name="True scale").tap()
+        wait(mobile, "!solarQA.state().overview")
+        first = canvas_pixels(mobile, 120)
+        warm_pixels = sum(r > 200 and r > g+15 and g > b+30
+                          for r, g, b in zip(first[0::4], first[1::4], first[2::4]))
+        assert warm_pixels > 200, warm_pixels
+        mobile.wait_for_timeout(350)
+        assert canvas_pixels(mobile, 120) != first
+        assert mobile.get_by_role("button", name="Shadows", exact=True).is_visible()
+        assert mobile.evaluate("document.documentElement.scrollWidth === innerWidth")
+        capture(mobile, args.out, "mobile-sun")
         mobile.goto(urljoin(url, "?qa&body=Earth&date=2000-01-01T12:00:00Z"))
         wait(mobile,"window.solarQA && solarQA.state().bodies.find(b=>b.id===399).texture")
         assert mobile.locator("#objects").is_hidden()
@@ -377,7 +430,7 @@ def main():
         capture(mobile,args.out,"mobile-cme-outlines")
         assert not failures, failures
         browser.close()
-    print("Desktop/mobile WebGL, ephemerides, Parker flow, and uninterrupted CME scrubbing/tracking passed.")
+    print("Desktop/mobile WebGL, ring and moon shadows, animated Sun, ephemerides, Parker flow, and CME tracking passed.")
 
 
 if __name__ == "__main__":

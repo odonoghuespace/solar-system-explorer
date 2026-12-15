@@ -12,6 +12,9 @@ catalog of planetary satellites.
 - Scrub 1900–2100, type a UTC date/time, or play at a selectable rate.
 - Turn on orbit traces and pole arrows independently. The arrow indicates the
   IAU body-frame north pole (not angular momentum for retrograde bodies).
+- **Shadows** shows ring shadows, planetary shadows on the rings, and
+  eclipses by the moons. The Sun has an animated procedural surface, corona
+  and prominences.
 - **Overview** enlarges unfocused bodies for visibility. In a focused planet
   system, the planet, its rings, moons and moon orbits enlarge together.
   **True scale** uses physical radii and distances. It is normal for unfocused

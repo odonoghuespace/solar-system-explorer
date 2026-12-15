@@ -3,6 +3,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 import { DAY, DEG, START, END, clamp, wrap, epochSeconds, attitude, toWorld,
   chunkYear, loadPack, packPosition, orbitalBounds, parkerAzimuth } from './ephemeris.js';
 import { makeWind } from './wind.js';
+import { createSun } from './sun.js';
+import { makeShadows, ringRanges } from './shadows.js';
 
 const $ = id => document.getElementById(id);
 const scene = new T.Scene();
@@ -18,8 +20,9 @@ const CME = 'cme';
 let time = clamp(Date.now(), START, END);
 const requestedDate = query.get('date');
 if (requestedDate && Number.isFinite(Date.parse(requestedDate))) time = clamp(Date.parse(requestedDate), START, END);
-let selected = 0, overview = true, orbitsOn = true, axesOn = false, playing = false;
+let selected = 0, overview = true, orbitsOn = true, axesOn = false, shadowsOn = true, playing = false;
 let catalog, planets, renderer, controls, wind, stamp = null, frameFit = false, renderedTime;
+let sun, shadows;
 let zoomScale = 1;
 let frameSystemWhenReady = false, factsStamp = '';
 const views = new Map(), bodies = new Map(), openSystems = new Set();
@@ -29,7 +32,6 @@ const xAxis = new T.Vector3(), yAxis = new T.Vector3(), zAxis = new T.Vector3();
 const basis = new T.Matrix4();
 const target = new T.Vector3(), lastTarget = new T.Vector3();
 const cmePoint = new T.Vector3();
-const materials = new Map();
 const fmt = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const dateText = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric',
@@ -180,17 +182,9 @@ function setMap(view) {
 }
 
 function rings(view) {
-  const ranges = {
-    599: [[122500, 129000, 0xa98b73, .29]],
-    699: [[74658, 136775, 0xffffff, .95]],
-    799: [[41837, 41887, 0x8a969c, .55], [44702, 44758, 0x8a969c, .6],
-      [47572, 47628, 0x9baab0, .62], [51120, 51290, 0xbec7cb, .78]],
-    899: [[41900, 42000, 0x847d74, .21], [53200, 53300, 0xa9937d, .25],
-      [62900, 63000, 0xbda68a, .35]],
-  };
   const geometry = new T.Group();
   const bodyRadius = view.body.radii[0];
-  for (const [a, b, c, opacity] of ranges[view.body.id] || []) {
+  for (const [a, b, c, opacity] of ringRanges[view.body.id] || []) {
     const shape = new T.RingGeometry(a/bodyRadius, b/bodyRadius, 192);
     const pos = shape.getAttribute('position'), uv = shape.getAttribute('uv');
     for (let i = 0; i < pos.count; i++) {
@@ -198,6 +192,7 @@ function rings(view) {
     }
     const material = new T.MeshBasicMaterial({ color: c, side: T.DoubleSide,
       transparent: true, opacity, depthWrite: false });
+    shadows.attach(material,view,true);
     if (view.body.id === 699) textureLoader.load('./assets/maps/saturn-ring.png', map => {
       map.colorSpace = T.SRGBColorSpace;
       material.map = map;
@@ -213,21 +208,9 @@ function rings(view) {
 
 function createBody(body, sphere) {
   const globe = body.id === 10
-    ? new T.MeshBasicMaterial({ color: body.color })
+    ? sun.surface
     : new T.MeshStandardMaterial({ color: body.color, roughness: 1 });
   const mesh = new T.Mesh(sphere, globe);
-  if (body.id !== 10) {
-    const sun = {value: new T.Vector3(1,0,0)};
-    materials.set(globe, sun);
-    globe.onBeforeCompile = shader => {
-      shader.uniforms.toSun = sun;
-      shader.fragmentShader = 'uniform vec3 toSun;\n' + shader.fragmentShader.replace(
-        '#include <lights_fragment_begin>',
-        T.ShaderChunk.lights_fragment_begin.replace(
-          'getDirectionalLightInfo( directionalLight, directLight );',
-          'getDirectionalLightInfo( directionalLight, directLight ); directLight.direction = normalize(mat3(viewMatrix) * toSun);'));
-    };
-  }
   const group = new T.Group(), frame = new T.Group();
   group.add(frame);
   frame.add(mesh);
@@ -247,13 +230,18 @@ function createBody(body, sphere) {
   label.addEventListener('click', () => choose(body.id));
   labelRoot.append(label);
   const view = { body, group, frame, mesh, axis, label,
-    line: body.parent ? orbitLine(body) : null, radius: 0, world: new T.Vector3() };
+    line: body.parent ? orbitLine(body) : null, radius: 0, world: new T.Vector3(),
+    physical:new T.Vector3(), physicalRadius:body.radii[0]/catalog.auKm, physicalScale:{value:1} };
+  if (body.id === 10) {
+    view.mapReady = true;
+    frame.add(sun.effects);
+  } else shadows.attach(globe,view);
   view.ring = rings(view);
   view.ringExtent = Math.max(1,...view.ring.children.map(ring => ring.geometry.parameters.outerRadius));
   for (const part of [mesh,...view.ring.children]) part.userData.bodyId = body.id;
   mesh.scale.set(1,body.radii[2]/body.radii[0],body.radii[1]/body.radii[0]);
   views.set(body.id, view);
-  if (!body.parent || body.parent === 10) setMap(view);
+  if (body.parent === 10) setMap(view);
   return view;
 }
 
@@ -306,12 +294,12 @@ function updateState() {
   const system = activeSystem();
   const key = `${system}-${year}`, active = packs.get(key);
   if (active && $('notice').textContent === 'Loading moon ephemerides...') notice('');
-  const updateKey = [time, selected, system, overview, orbitsOn, axesOn, !!active].join(':');
+  const updateKey = [time, selected, system, overview, orbitsOn, axesOn, shadowsOn, !!active].join(':');
   if (stamp === updateKey) return;
   stamp = updateKey;
   renderedTime = time;
   for (const view of views.values()) {
-    const {body, group, frame, mesh, axis, line, world} = view;
+    const {body, group, frame, axis, line, world} = view;
     const isMoon = body.parent && body.parent !== 10;
     const visible = !isMoon || (system === body.parent && !!active);
     group.visible = !!visible;
@@ -320,17 +308,23 @@ function updateState() {
     const physical = isMoon ? packPosition(active, body.id, et)
       : body.id === 10 ? [0,0,0] : packPosition(planets, body.id, et);
     if (!physical) { group.visible = false; continue; }
+    putVector(view.physical,physical);
     putVector(world, physical, (isMoon ? systemScale(body.parent) : 1)/catalog.auKm);
     if (isMoon) {
-      world.add(views.get(body.parent).world);
+      const parent = views.get(body.parent);
+      world.add(parent.world);
+      view.physical.add(parent.physical);
       setMap(view);
     } else if (system === body.id) {
       const correction = packPosition(active, 'center', et);
-      if (correction) world.add(putVector(scratch, correction));
+      if (correction) {
+        world.add(putVector(scratch,correction));
+        view.physical.add(scratch);
+      }
     }
     group.position.copy(world);
-    materials.get(mesh.material)?.value.copy(world).negate().normalize();
     view.radius = radius(body, system);
+    view.physicalScale.value = 1/view.radius;
     frame.scale.setScalar(view.radius);
     const pose = attitude(body.orientation, et, catalog.matrix);
     if (pose) {
@@ -344,6 +338,7 @@ function updateState() {
       else drawOrbit(view, planets, et, views.get(10).world, 1);
     }
   }
+  shadows.update(views,shadowsOn);
   wind.update(time, attitude(bodies.get(10).orientation, et, catalog.matrix));
   if (selected === CME) return;
   const item = views.get(selected);
@@ -501,7 +496,7 @@ function updateFacts() {
     const obliquity = Math.acos(clamp(pose.north[1]*(pose.retrograde ? -1 : 1), -1, 1))/DEG;
     fact('Spin vs ecliptic', `${fmt.format(obliquity)}°`);
   } else fact('Rotation', 'Chaotic');
-  source.textContent = view.group.visible ? `${body.source}${!body.texture ? ' · no surface map' : ''}`
+  source.textContent = view.group.visible ? body.id === 10 ? 'Procedural solar activity' : `${body.source}${!body.texture ? ' · no surface map' : ''}`
     : 'Position loading or unavailable';
 }
 
@@ -624,6 +619,10 @@ function bind() {
     axesOn = !axesOn;
     $('axes').setAttribute('aria-pressed', String(axesOn));
   };
+  $('shadows').onclick = () => {
+    shadowsOn = !shadowsOn;
+    $('shadows').setAttribute('aria-pressed',String(shadowsOn));
+  };
   for (const btn of document.querySelectorAll('[data-scale]')) btn.onclick = () => {
     const next = btn.dataset.scale === 'overview';
     if (next === overview) return;
@@ -686,6 +685,8 @@ async function main() {
   stars.renderOrder = -10;
   scene.add(stars);
   const sphere = new T.SphereGeometry(1, 64, 40);
+  sun = createSun(T);
+  shadows = makeShadows(T,bodies.get(10).radii[0]/catalog.auKm);
   // The centered meridian of an east-positive map is +X; east lies toward -Z.
   for (const body of catalog.bodies) createBody(body, sphere);
   wind = makeWind(T, scene, catalog.auKm, (mode, enterEvent) => {
@@ -726,6 +727,9 @@ async function main() {
     followCME();
     controls.update();
     stars.position.copy(camera.position);
+    const sunPixels = views.get(10).radius*dom.clientHeight /
+      (2*Math.tan(camera.fov*DEG/2)*Math.max(camera.position.length(),camera.near));
+    sun.tick(now,sunPixels);
     renderer.render(scene,camera);
     labels();
     requestAnimationFrame(animate);
@@ -738,11 +742,12 @@ async function main() {
     },
     state: () => ({time, renderedTime, selected, overview, target:target.toArray(), camera:camera.position.toArray(),
       controlsTarget:controls.target.toArray(), count:views.size, orbitsOn, axesOn, playing,
-      renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState,
+      renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState, shadowsOn,
       cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,
         texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),
         tilt:v.frame.quaternion.toArray(), frameScale:v.frame.scale.x, ringExtent:v.ringExtent,
+        shadowCasters:shadows.casters(v.body.id),
         line:v.line?.visible ?? false, orbitSample:v.line?.visible
           ? Array.from(v.line.geometry.attributes.position.array.slice(0,3),n => n*v.line.scale.x) : null}))})
   };

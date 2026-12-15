@@ -150,7 +150,7 @@ def main():
         if not radii or (rotation is None and body != 607):
             raise ValueError(f"PCK radii or orientation missing for {name}")
         record = dict(id=body, name=name, parent=parent, period=period, radii=radii,
-                      texture=f"{image}.jpg" if (maps / f"{image}.jpg").is_file() else None,
+                      texture=f"{image}.jpg" if body != 10 and (maps / f"{image}.jpg").is_file() else None,
                       color=color, orientation=rotation,
                       source=SOURCES.get(parent, SOURCES.get(body, "DE440s")))
         catalog.append(record)

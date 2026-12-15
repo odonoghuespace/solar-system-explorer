@@ -28,7 +28,7 @@
 
 ## Texture credits
 
-- Sun, Mercury, Venus, Earth, Moon, Mars, Jupiter, Saturn, Saturn ring, Uranus,
+- Mercury, Venus, Earth, Moon, Mars, Jupiter, Saturn, Saturn ring, Uranus,
   and Neptune: [Solar System Scope (INOVE)](https://www.solarsystemscope.com/textures/),
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Planet maps and the
   Moon were mirrored from [Sanghel/solar-system-3d](https://github.com/Sanghel/solar-system-3d/tree/develop/public/textures).
@@ -108,6 +108,14 @@
   feedback, or pickup-ion sources in this layer. The speed between stored
   samples is linearly interpolated for density transport. The separate April
   2013 detailed replay still uses the original pressure-coupled hydro model.
+
+## Shadows and Sun
+
+Ring and moon shadows use direct ray tests on physical ephemeris positions,
+independent of the displayed scale. Moons are spherical blockers with a
+finite solar disk; the projected oblate primary shadows its rings. Thin
+ring bands have illustrative opacities, with the Cassini Division left open.
+The Sun's animated surface, corona and prominences are procedural.
 
 ## Reproduce
 
