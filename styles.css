@@ -110,7 +110,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; margin: 3px 0; dis
   .mast { left: 8px; right: 8px; top: 9px; }
   #scene-controls { top: 58px; right: 8px; }
   #inspector { right: 8px; bottom: 223px; width: 172px; padding: 8px; }
-  #wind { right: 8px; bottom: 123px; width: 204px; padding: 5px; }
+  #wind { right: 8px; bottom: calc(var(--timeline-height, 132px) + 16px); width: 204px; padding: 5px; }
   #wind > label span { display: none; }
   #wind > label svg { margin: 0; }
   #wind-mode, #wind-expand { min-height: 40px; }
@@ -127,7 +127,6 @@ input[type=range] { accent-color: var(--accent); width: 100%; margin: 3px 0; dis
   .view-buttons { display: grid; grid-template-columns: repeat(4, 35px); }
   #inspector { width: 150px; top: 175px; bottom: auto; }
   #inspector #facts, #inspector #object-source { display: none; }
-  #wind { bottom: 132px; }
   #wind select { width: 100%; }
   .cme-controls-row { flex-wrap: wrap; gap: 5px; }
   .cme-controls-row select { width: auto; }

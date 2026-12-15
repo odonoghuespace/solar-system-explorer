@@ -488,7 +488,9 @@ def main():
         mobile.locator("#wind-mode").select_option("cme")
         wait(mobile,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
         assert mobile.get_by_role("combobox",name="CME run").is_hidden()
-        assert mobile.locator("#wind").bounding_box()["height"] < 60
+        dock = mobile.locator("#wind").bounding_box()
+        assert dock["height"] < 60
+        assert dock["y"] + dock["height"] < mobile.locator("#timeline").bounding_box()["y"]
         capture(mobile,args.out,"mobile-cme-compact")
         show_wind.tap()
         mobile.get_by_role("combobox",name="CME run").select_option("outer")
