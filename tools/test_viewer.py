@@ -474,8 +474,23 @@ def main():
         assert not state(mobile)["parentLocked"]
         wait(mobile,"solarQA.state().bodies.find(b=>b.id===801).texture")
         assert mobile.locator("#scrub").is_visible()
+        mobile.locator("#wind-mode").select_option("parker")
+        wait(mobile,"solarQA.state().wind==='parker'")
+        show_wind = mobile.get_by_role("button", name="Show solar wind settings")
+        hide_wind = mobile.get_by_role("button", name="Hide solar wind settings")
+        assert mobile.locator("#wind-speed").is_hidden()
+        assert mobile.locator("#wind").bounding_box()["height"] < 60
+        show_wind.tap()
+        assert mobile.locator("#wind-speed").is_visible()
+        hide_wind.tap()
+        assert mobile.locator("#wind-speed").is_hidden()
+        assert state(mobile)["wind"] == "parker"
         mobile.locator("#wind-mode").select_option("cme")
         wait(mobile,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
+        assert mobile.get_by_role("combobox",name="CME run").is_hidden()
+        assert mobile.locator("#wind").bounding_box()["height"] < 60
+        capture(mobile,args.out,"mobile-cme-compact")
+        show_wind.tap()
         mobile.get_by_role("combobox",name="CME run").select_option("outer")
         wait(mobile,f"solarQA.state().time==={first_utc}")
         mobile.locator("#run-frame").fill("12")
@@ -497,6 +512,13 @@ def main():
         wait(mobile,"!solarQA.state().cme.flowVisible && solarQA.state().cme.traceVertices>0")
         assert mobile.evaluate("document.documentElement.scrollWidth === innerWidth")
         capture(mobile,args.out,"mobile-cme-outlines")
+        before = state(mobile)["cme"]
+        hide_wind.tap()
+        assert mobile.get_by_role("combobox",name="CME run").is_hidden()
+        after = state(mobile)["cme"]
+        assert before["frame"] == after["frame"] and after["visible"] and not after["flowVisible"]
+        show_wind.tap()
+        assert not mobile.get_by_role("checkbox",name="Solar wind",exact=True).is_checked()
         assert not failures, failures
         browser.close()
     print("Desktop/mobile WebGL, magnetic fields, parent lock, shadows, Sun, ephemerides, Parker flow, and CME tracking passed.")

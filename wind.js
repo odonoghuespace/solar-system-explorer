@@ -447,12 +447,25 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       }
     } else updateCmeLayers();
   };
+  const narrowWind = window.matchMedia('(max-width: 780px), (max-height: 600px) and (pointer: coarse)');
+  const expandWind = $('wind-expand');
+  function showWindSettings(expanded) {
+    $('wind-details').hidden = !expanded;
+    expandWind.disabled = mode === 'off';
+    expandWind.setAttribute('aria-expanded', String(expanded));
+    const action = `${expanded ? 'Hide' : 'Show'} solar wind settings`;
+    expandWind.title = action;
+    expandWind.setAttribute('aria-label', action);
+  }
+  expandWind.onclick = () => showWindSettings($('wind-details').hidden);
+  narrowWind.addEventListener('change', e => showWindSettings(mode !== 'off' && !e.matches));
   $('wind-mode').onchange = async e => {
     if (mode === 'cme') clock.pause();
     mode = e.currentTarget.value;
     ++generation;
     $('parker-pane').hidden = mode !== 'parker';
     $('cme-pane').hidden = mode !== 'cme';
+    showWindSettings(mode !== 'off' && !narrowWind.matches);
     guides.visible = mode === 'parker';
     group.visible = mode !== 'off';
     outline.visible = false;

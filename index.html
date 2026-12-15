@@ -50,8 +50,10 @@
       <dl id="facts"></dl><p id="object-source"></p>
     </section>
     <section id="wind" aria-label="Solar wind settings">
-      <label for="wind-mode"><i data-lucide="wind"></i> Solar wind</label>
+      <label for="wind-mode" title="Solar wind"><i data-lucide="wind"></i><span>Solar wind</span></label>
       <select id="wind-mode" aria-label="Solar wind mode"><option value="off">Off</option><option value="parker">Parker spiral</option><option value="cme">SURF CME</option></select>
+      <button id="wind-expand" class="icon" aria-label="Show solar wind settings" title="Show solar wind settings" aria-controls="wind-details" aria-expanded="false" disabled><i data-lucide="chevron-up"></i></button>
+      <div id="wind-details" hidden>
       <div id="parker-pane" hidden>
         <label for="wind-speed" title="Radial tracer speed. Play or scrub the timeline to see the wind move.">Wind speed <output id="speed-value">400 km/s</output></label>
         <input id="wind-speed" aria-label="Wind speed" type="range" min="200" max="900" value="400" step="10">
@@ -81,6 +83,7 @@
         <div id="cme-legend"><div class="wind-gradient"></div><div class="wind-key"><span id="legend-min">250</span><span id="legend-unit">km/s</span><span id="legend-max">750</span></div></div>
         <p id="run-note"></p>
         <a id="archive-source" target="_blank" rel="noopener" hidden>Event source</a>
+      </div>
       </div>
     </section>
     <section id="timeline" aria-label="Simulation timeline">
