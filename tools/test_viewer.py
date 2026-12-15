@@ -88,7 +88,7 @@ def check_fields_and_lock(page, out):
     page.on("request", lambda request: requests.append(request.url)
             if request.url.endswith("/magnetic-fields.json") else None)
     field = page.get_by_role("button", name="Magnetic field", exact=True)
-    lock = page.get_by_role("button", name="Lock view to parent planet", exact=True)
+    lock = page.get_by_role("button", name="Lock orbital view", exact=True)
     assert lock.is_disabled()
     target(page, 699)
     assert not requests and not state(page)["magneticOn"]
@@ -134,6 +134,24 @@ def check_fields_and_lock(page, out):
     assert max(abs(a-b) for a,b in zip(parent, state(page)["parentScreen"][:2])) < 1e-6
     lock.click()
     assert not state(page)["parentLocked"]
+    page.get_by_role("button", name="Overview", exact=True).click()
+    wait(page, "solarQA.state().overview")
+    set_date(page, "2026-12-14")
+    target(page, 399)
+    assert lock.get_attribute("title") == "Keep Sun fixed in the view"
+    lock.click()
+    canvas_image(page)
+    sun = state(page)["parentScreen"][:2]
+    assert max(map(abs, sun)) < .9
+    set_date(page, "2027-06-14")
+    canvas_image(page)
+    assert max(abs(a-b) for a,b in zip(sun, state(page)["parentScreen"][:2])) < 1e-6
+    page.get_by_role("button", name="True scale").click()
+    wait(page, "!solarQA.state().overview")
+    canvas_image(page)
+    assert max(abs(a-b) for a,b in zip(sun, state(page)["parentScreen"][:2])) < 1e-6
+    capture(page, out, "earth-sun-lock")
+    lock.click()
     page.get_by_role("button", name="Overview", exact=True).click()
     wait(page, "solarQA.state().overview")
     set_date(page, "2026-12-14")
@@ -278,6 +296,9 @@ def main():
         assert page.locator("#wind-mode option").evaluate_all("opts => opts.map(o => o.value)") == ["off", "parker", "cme"]
         page.locator("#wind-mode").select_option("cme")
         wait(page,"solarQA.state().wind==='cme' && solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
+        wind_map = page.get_by_role("checkbox",name="Solar wind",exact=True)
+        assert not wind_map.is_checked() and not state(page)["cme"]["flowVisible"]
+        wind_map.check()
         archive = page.get_by_role("combobox",name="CME run")
         assert archive.locator("option").count() == 2
         archive.select_option("outer")
@@ -327,7 +348,6 @@ def main():
         wait(page,"solarQA.state().cme.traceVertices===0")
         page.get_by_role("checkbox",name="CME boundary").check()
         wait(page,"solarQA.state().cme.traceVertices>0")
-        wind_map = page.get_by_role("checkbox",name="Solar wind",exact=True)
         wind_map.uncheck()
         wait(page,"solarQA.state().cme.visible && !solarQA.state().cme.flowVisible && solarQA.state().cme.traceVertices>0")
         assert page.locator("#cme-legend").is_hidden()
@@ -443,6 +463,13 @@ def main():
         mobile.get_by_role("button", name="True scale").tap()
         wait(mobile, "!solarQA.state().overview")
         first = canvas_pixels(mobile, 120)
+        assert mobile.evaluate("""() => {
+          const {top, height} = document.querySelector('#scene').getBoundingClientRect();
+          const sun = top + (1-solarQA.state().sunScreen[1])*height/2;
+          const clearTop = document.querySelector('#inspector').getBoundingClientRect().bottom;
+          const clearBottom = document.querySelector('#wind').getBoundingClientRect().top;
+          return Math.abs(sun-(clearTop+clearBottom)/2) < 1;
+        }""")
         warm_pixels = sum(r > 200 and r > g+15 and g > b+30
                           for r, g, b in zip(first[0::4], first[1::4], first[2::4]))
         assert warm_pixels > 200, warm_pixels
@@ -465,7 +492,7 @@ def main():
         mobile.get_by_role("button", name="Expand objects").click()
         mobile.locator("#search").fill("Titan")
         target(mobile,606)
-        mobile.get_by_role("button", name="Lock view to parent planet", exact=True).tap()
+        mobile.get_by_role("button", name="Lock orbital view", exact=True).tap()
         canvas_image(mobile)
         assert max(map(abs, state(mobile)["parentScreen"][:2])) < .9
         capture(mobile, args.out, "mobile-titan-locked")
@@ -493,6 +520,8 @@ def main():
         assert dock["y"] + dock["height"] < mobile.locator("#timeline").bounding_box()["y"]
         capture(mobile,args.out,"mobile-cme-compact")
         show_wind.tap()
+        assert not mobile.get_by_role("checkbox",name="Solar wind",exact=True).is_checked()
+        mobile.get_by_role("checkbox",name="Solar wind",exact=True).check()
         mobile.get_by_role("combobox",name="CME run").select_option("outer")
         wait(mobile,f"solarQA.state().time==={first_utc}")
         mobile.locator("#run-frame").fill("12")

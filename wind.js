@@ -464,6 +464,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   expandWind.onclick = () => showWindSettings($('wind-details').hidden);
   narrowWind.addEventListener('change', e => showWindSettings(mode !== 'off' && !e.matches));
   $('wind-mode').onchange = async e => {
+    const enteringCme = mode !== 'cme' && e.currentTarget.value === 'cme';
     if (mode === 'cme') clock.pause();
     mode = e.currentTarget.value;
     ++generation;
@@ -475,6 +476,8 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     outline.visible = false;
     for (const surface of cmeMeshes.values()) surface.visible = false;
     if (mode === 'cme') {
+      if (enteringCme) $('cme-flow').checked = false;
+      updateCmeLayers();
       await chooseDomain(archive.value,true);
       return;
     }

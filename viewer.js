@@ -26,6 +26,7 @@ let catalog, planets, renderer, controls, wind, stamp = null, frameFit = false, 
 let sun, shadows, magnetic;
 let magneticOn = false, parentLocked = false, lockReady = false;
 let orbitDistance, lastOrbitDistance;
+let projectionDirty = true;
 let zoomScale = 1;
 let frameSystemWhenReady = false, factsStamp = '';
 const views = new Map(), bodies = new Map(), openSystems = new Set();
@@ -109,9 +110,8 @@ function activeSystem() {
   return body.parent && body.parent !== 10 ? body.parent : body.id;
 }
 
-function moonParent() {
-  const parent = bodies.get(selected)?.parent;
-  return parent && parent !== 10 ? views.get(parent) : null;
+function orbitParent() {
+  return views.get(bodies.get(selected)?.parent) ?? null;
 }
 
 function updateFieldButton() {
@@ -124,11 +124,11 @@ function updateFieldButton() {
 }
 
 function updateLockButton() {
-  const parent = moonParent();
+  const parent = orbitParent();
   const lock = $('parent-lock');
   lock.disabled = !parent || !views.get(selected)?.group.visible;
   lock.setAttribute('aria-pressed', String(parentLocked));
-  lock.title = parent ? `Keep ${parent.body.name} fixed in the view` : 'Select a moon to lock its parent in view';
+  lock.title = parent ? `Keep ${parent.body.name} fixed in the view` : 'Select a planet or moon to lock its parent in view';
 }
 
 function requestPack(system, year) {
@@ -318,15 +318,18 @@ function drawOrbit(view, pack, et, parent, stretch) {
   view.line.visible = orbitsOn;
 }
 
-function updateOrbitFrame(moon, pack, et) {
-  const here = packPosition(pack, moon.body.id, et);
-  const before = packPosition(pack, moon.body.id, et-60) ?? here;
-  const after = packPosition(pack, moon.body.id, et+60) ?? here;
+function updateOrbitFrame(view, pack, et) {
+  const parent = orbitParent();
+  const source = parent.body.id === 10 ? planets : pack;
+  if (!source) return false;
+  const id = view.body.id;
+  const here = packPosition(source,id,et);
+  const before = packPosition(source,id,et-60) ?? here;
+  const after = packPosition(source,id,et+60) ?? here;
   if (!before || !after) return false;
   putVector(orbitVelocity, after, 1).sub(putVector(scratch,before,1));
-  orbitRadial.subVectors(moon.physical,moonParent().physical);
-  orbitDistance = orbitRadial.length();
-  orbitRadial.divideScalar(orbitDistance);
+  orbitRadial.subVectors(view.physical,parent.physical).normalize();
+  orbitDistance = view.world.distanceTo(parent.world);
   orbitNormal.crossVectors(orbitRadial,orbitVelocity).normalize();
   if (orbitNormal.lengthSq() < .5) return false;
   orbitSide.crossVectors(orbitRadial,orbitNormal).normalize();
@@ -413,7 +416,7 @@ function updateState() {
         if (lockReady) {
           orbitTurn.copy(lastOrbitFrame).invert().premultiply(orbitFrame);
           // Preserve the parent's projection through eccentric orbits as well as rotation.
-          scale *= orbitDistance/lastOrbitDistance;
+          scale = orbitDistance/lastOrbitDistance;
         }
         camera.up.copy(orbitNormal);
       }
@@ -520,6 +523,7 @@ function choose(id,track=null) {
     camera.up.copy(worldUp);
   }
   selected = id;
+  projectionDirty = true;
   zoomScale = 1;
   frameFit = true;
   frameSystemWhenReady = false;
@@ -605,7 +609,8 @@ function labels() {
     const visible = group.visible && !(body.id === selected && focusPixels > 65) &&
       !overlapsFocus && xy.z > -1 && xy.z < 1 && x > w/2 && x < width-w/2 &&
       y0 > 57 && y0 < height-80 && !outside.some(overlap) && !used.some(overlap) &&
-      (dist > .4 || body.id === selected || body.parent === activeSystem() || body.id === activeSystem());
+      (dist > .4 || body.id === selected || body.parent === activeSystem() || body.id === activeSystem()
+        || (parentLocked && body.id === focus?.body.parent));
     label.hidden = !visible;
     if (visible) {
       label.style.left = `${x}px`;
@@ -724,7 +729,7 @@ function bind() {
       controls.update();
     } else {
       const pack = packs.get(`${activeSystem()}-${chunkYear(time)}`);
-      if (!pack || !updateOrbitFrame(views.get(selected),pack,epochSeconds(time,catalog.leap))) return;
+      if (!orbitParent() || !updateOrbitFrame(views.get(selected),pack,epochSeconds(time,catalog.leap))) return;
       parentLocked = lockReady = true;
       lastOrbitFrame.copy(orbitFrame);
       lastOrbitDistance = orbitDistance;
@@ -765,6 +770,23 @@ function bind() {
     else if (hit) choose(hit.object.userData.bodyId);
     dom.focus({preventScroll:true});
   });
+}
+
+function updateProjection() {
+  projectionDirty = false;
+  const width = dom.clientWidth, height = dom.clientHeight;
+  camera.aspect = width / height;
+  if (selected !== 10 || width >= 620) {
+    camera.clearViewOffset();
+    return;
+  }
+  const bounds = dom.getBoundingClientRect();
+  const hudEdge = (ids, edge) => ids.map(id => $(id)).filter(el => el.offsetHeight)
+    .map(el => el.getBoundingClientRect()[edge] - bounds.top);
+  const top = Math.max(0,...hudEdge(['scene-controls','inspector'],'bottom'));
+  const bottom = Math.min(height,...hudEdge(['wind','timeline'],'top'));
+  const center = bottom > top ? (top + bottom)*.5 : height*.5;
+  camera.setViewOffset(width,height,0,height*.5-center,width,height);
 }
 
 async function main() {
@@ -814,10 +836,12 @@ async function main() {
   bind();
   const resize = () => {
     camera.aspect = dom.clientWidth / dom.clientHeight;
-    camera.updateProjectionMatrix();
     renderer.setSize(dom.clientWidth, dom.clientHeight, false);
+    projectionDirty = true;
   };
   new ResizeObserver(resize).observe(dom);
+  const hudObserver = new ResizeObserver(() => { projectionDirty = true; });
+  for (const id of ['scene-controls','inspector','wind','timeline']) hudObserver.observe($(id));
   resize();
   notice('');
   choose(catalog.bodies.find(b => b.name.toLowerCase() === (query.get('body')||'').toLowerCase())?.id ?? 0);
@@ -835,6 +859,7 @@ async function main() {
     }
     updateState();
     followCME();
+    if (projectionDirty) updateProjection();
     controls.update();
     stars.position.copy(camera.position);
     const sunPixels = views.get(10).radius*dom.clientHeight /
@@ -852,7 +877,8 @@ async function main() {
     },
     state: () => ({time, renderedTime, selected, overview, target:target.toArray(), camera:camera.position.toArray(),
       controlsTarget:controls.target.toArray(), count:views.size, orbitsOn, axesOn, playing,
-      parentLocked, parentScreen:moonParent()?.world.clone().project(camera).toArray() ?? null,
+      parentLocked, parentScreen:orbitParent()?.world.clone().project(camera).toArray() ?? null,
+      sunScreen:views.get(10).world.clone().project(camera).toArray(),
       magneticOn, magnetic:magnetic.state(activeSystem()),
       renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState, shadowsOn,
       cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},

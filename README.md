@@ -17,8 +17,8 @@ catalog of planetary satellites.
   and prominences.
 - **Magnetic field** shows the internal field of Earth, Jupiter, Saturn,
   Uranus or Neptune when following the planet or one of its moons.
-- **Lock view to parent planet** follows a moon in its rotating orbital frame.
-  The camera starts with the planet in the background; drag, pan and zoom to
+- **Lock orbital view** follows a planet or moon in its rotating orbital frame.
+  The camera starts with the Sun or parent planet behind it; drag, pan and zoom to
   reframe. Turning it off goes back to an inertial viewing direction.
 - **Overview** enlarges unfocused bodies for visibility. In a focused planet
   system, the planet, its rings, moons and moon orbits enlarge together.
@@ -40,8 +40,8 @@ catalog of planetary satellites.
   2027 propagation tail lets the last recorded launches reach that distance.
   All represented CME tracks can overlap; click one to follow that event.
   The outlines use 432 longitude rays (0.83 degrees apart); the speed and
-  density maps use 48. Turn off **Solar wind** to see the CME boundaries on
-  their own. Use **Density × r²** to see distant compressions.
+  density maps use 48. SURF starts with the CME boundaries alone. Turn on
+  **Solar wind** to show the flow, and use **Density × r²** to see distant compressions.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded
 on demand in five-year packs. Serve the checkout with:
