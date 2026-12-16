@@ -17,7 +17,10 @@
     </div>
     <header class="mast">
       <div class="brand"><i data-lucide="orbit"></i><h1>Solar System Explorer</h1></div>
-      <button id="about" class="icon" title="Sources and keyboard controls" aria-label="Sources and keyboard controls"><i data-lucide="info"></i></button>
+      <div class="mast-tools">
+        <button id="constellations" class="icon" title="Toggle constellation lines and names" aria-label="Constellations" aria-pressed="false"><i data-lucide="sparkles"></i></button>
+        <button id="about" class="icon" title="Sources and keyboard controls" aria-label="Sources and keyboard controls"><i data-lucide="info"></i></button>
+      </div>
     </header>
     <aside id="catalog" aria-label="Object navigator">
       <div class="catalog-top">
@@ -97,10 +100,10 @@
           </select>
         </div>
         <output id="date-label" aria-live="off"></output>
-        <div class="date-fields"><input id="day" type="date" min="1900-01-01" max="2100-12-31" aria-label="Jump to date"><input id="time" type="time" aria-label="UTC time"><button id="today" class="icon" aria-label="Now" title="Now"><i data-lucide="calendar-clock"></i></button></div>
+        <div class="date-fields"><input id="day" type="date" min="1950-01-01" max="2050-12-31" aria-label="Jump to date"><input id="time" type="time" aria-label="UTC time"><button id="today" class="icon" aria-label="Now" title="Now"><i data-lucide="calendar-clock"></i></button></div>
       </div>
       <input id="scrub" type="range" min="0" max="1" step="1" aria-label="Scrub date">
-      <div class="ticks"><span>1900</span><span>1950</span><span>2000</span><span>2050</span><span>2100</span></div>
+      <div class="ticks"><span>1950</span><span>1975</span><span>2000</span><span>2025</span><span>2050</span></div>
     </section>
     <div id="notice" role="status">Loading ephemerides...</div>
   </main>
@@ -119,6 +122,7 @@
     <p>Shadows use physical sizes and positions in both scale modes. The Sun's surface and prominences are procedural, not a record of solar activity on the selected date.</p>
     <p>The Parker spiral is an analytic, constant-speed magnetic field guide. The <a href="https://github.com/University-of-Reading-Space-Science/SURF">SURF</a> archive uses observed eruption dates and an idealised ambient wind. Density is transported through the modelled wind without changing its speed. The outline highlights modelled CME plasma, not a shock or magnetic field. The <a href="https://ccmc.gsfc.nasa.gov/assessment/topics/SEP/campaign2020/20130411.php">11 April 2013</a> detailed replay uses a separate hydrodynamic density model.</p>
     <p>Maps: <a href="https://www.solarsystemscope.com/textures/">Solar System Scope (CC BY 4.0)</a>, NASA/JPL/USGS and mission teams. Sky: <a href="https://svs.gsfc.nasa.gov/4851/">NASA SVS Deep Star Maps</a>. The <a href="./SOURCES.md">source notes</a> list individual maps and numerical checks.</p>
+    <p>Earth's clouds and city lights are fixed satellite-derived composites. The day/night boundary follows the selected date and time. Constellation lines and names are from D3-Celestial.</p>
   </dialog>
 </body>
 </html>

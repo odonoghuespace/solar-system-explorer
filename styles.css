@@ -19,6 +19,7 @@ body { margin: 0; }
 .world-label:hover, .world-label[aria-current="true"] { color: white; background: #1b2532; }
 .mast { position: absolute; top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; z-index: 3; }
 .mast button { pointer-events: auto; }
+.mast-tools { display: flex; gap: 5px; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 7px 11px; background: #11151dcc; border-radius: 6px; }
 .brand svg { color: var(--accent); }
 h1, h2, p { margin: 0; }

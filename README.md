@@ -9,7 +9,9 @@ catalog of planetary satellites.
 
 - Click a name or globe to follow it. Use mouse drag or arrows to orbit, Shift +
   arrows to pan, scroll/pinch or +/- to zoom, and Home to recenter.
-- Scrub 1900–2100, type a UTC date/time, or play at a selectable rate.
+- Scrub 1950–2050, type a UTC date/time, or play at a selectable rate.
+- Toggle constellation lines and names over the Milky Way. Earth uses fixed
+  cloud and city-light maps with a date-dependent day/night terminator.
 - Turn on orbit traces and pole arrows independently. The arrow indicates the
   IAU body-frame north pole (not angular momentum for retrograde bodies).
 - **Shadows** shows ring shadows, planetary shadows on the rings, and

@@ -58,6 +58,16 @@
   reprojected from equatorial to J2000 ecliptic coordinates with
   `tools/export_sky.py`. Its brightness is scaled for display; it is not a
   photometric reference.
+- Earth city lights: [NASA Earth Observatory Black Marble, 2016](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/),
+  derived from the 0.1-degree colour composite (Suomi NPP VIIRS). The warm
+  lights are extracted and faded in on the night side. The cloud opacity
+  map is [Solar System Scope's Earth Clouds](https://commons.wikimedia.org/wiki/File:Solarsystemscope_texture_2k_earth_clouds.jpg)
+  (INOVE, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted
+  to grayscale WebP. Cloud patterns and lights are fixed composites, not
+  observations for the date on the timeline.
+- Constellation names and figures: [D3-Celestial](https://github.com/ofrohn/d3-celestial)
+  by Olaf Frohn ([BSD 3-Clause license](./vendor/d3-celestial-LICENSE.txt)).
+  The compact data and Earth textures are prepared by `tools/export_earth_sky.py`.
 - Three.js r160 and OrbitControls, and Lucide, are bundled with their licenses.
 
 ## Solar wind

@@ -1,8 +1,8 @@
 export const DAY = 86400;
 export const DEG = Math.PI / 180;
 export const EPOCH = Date.UTC(2000, 0, 1, 12);
-export const START = Date.UTC(1900, 0, 1);
-export const END = Date.UTC(2100, 11, 31, 23, 59, 59);
+export const START = Date.UTC(1950, 0, 1);
+export const END = Date.UTC(2050, 11, 31, 23, 59, 59);
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export const wrap = (v, period) => ((v % period) + period) % period;
 

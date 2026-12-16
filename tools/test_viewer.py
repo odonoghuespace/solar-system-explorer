@@ -77,6 +77,43 @@ def check_sky_pixels(page):
     assert changed > width * height * .01, ("Milky Way not visible", changed)
 
 
+def check_earth_and_constellations(page, out, prefix):
+    wait(page, "solarQA.state().earthDetail && solarQA.state().skyReady")
+    toggle = page.get_by_role("button", name="Constellations", exact=True)
+    assert toggle.get_attribute("aria-pressed") == "false"
+    utc = datetime.fromtimestamp(state(page)["time"]/1000,timezone.utc)
+    for day in [True, False]:
+        phase = "day" if day else "night"
+        if not day:
+            set_date(page,utc.date().isoformat(),"04:00")
+        page.evaluate(f"solarQA.earthView({str(day).lower()})")
+        detail = canvas_image(page)
+        page.evaluate("solarQA.setEarthDetail(false)")
+        plain = canvas_image(page)
+        page.evaluate("solarQA.setEarthDetail(true)")
+        x,y = (d//2 for d in detail.size)
+        radius = int(min(detail.size)*.11)
+        box = (x-radius,y-radius,x+radius,y+radius)
+        brighter = ImageChops.subtract(detail.crop(box),plain.crop(box))
+        assert sum(brighter.histogram()[7:]) > 20, (prefix,phase,"Missing Earth texture detail")
+        capture(page,out,f"{prefix}-earth-{phase}")
+    page.evaluate("solarQA.earthView(true)")
+    before = canvas_image(page)
+    toggle.click()
+    wait(page,"solarQA.state().constellations")
+    after = canvas_image(page)
+    delta = ImageChops.difference(before,after)
+    assert not delta.crop((x-15,y-15,x+15,y+15)).getbbox(), "Overlay painted over Earth"
+    assert sum(delta.histogram()[6:]) > 50, "Missing constellation stars or labels"
+    capture(page,out,f"{prefix}-constellations")
+    toggle.click()
+    wait(page,"!solarQA.state().constellations")
+    restored = ImageChops.difference(before,canvas_image(page))
+    assert sum(restored.histogram()[6:]) < sum(delta.histogram()[6:]) / 10
+    set_date(page,utc.date().isoformat(),utc.strftime("%H:%M"))
+    page.get_by_role("button",name="Recenter camera",exact=True).click()
+
+
 def check_shadow_pixels(page, out, name, minimum):
     toggle = page.get_by_role("button", name="Shadows", exact=True)
     wait(page, "solarQA.state().shadowsOn")
@@ -222,6 +259,8 @@ def main():
         canvas_pixels(page)
         capture(page, args.out, "overview")
         check_fields_and_lock(page, args.out)
+        target(page,399)
+        check_earth_and_constellations(page,args.out,"desktop")
         target(page, 599)
         set_date(page, "2015-01-24", "06:28")
         wait(page, "solarQA.state().bodies.filter(b=>[599,501,502,503,504].includes(b.id)).every(b=>b.visible && b.texture)")
@@ -286,10 +325,10 @@ def main():
         assert state(page)["camera"] != start["camera"]
         camera_offset = lambda s: [a-b for a,b in zip(s["camera"],s["target"])]
         offset = camera_offset(state(page))
-        set_date(page, "1900-01-01")
+        set_date(page, "1950-01-01")
         wait(page, "solarQA.state().bodies.find(b => b.id===606).visible")
         phase = body(state(page),699)["tilt"]
-        set_date(page, "2100-12-31")
+        set_date(page, "2050-12-31")
         wait(page, "solarQA.state().bodies.find(b => b.id===606).visible")
         last = state(page)
         assert body(last,699)["tilt"]!=phase
@@ -522,6 +561,7 @@ def main():
         mobile.goto(urljoin(url, "?qa&body=Earth&date=2000-01-01T12:00:00Z"))
         wait(mobile,"window.solarQA && solarQA.state().bodies.find(b=>b.id===399).texture")
         check_sky_pixels(mobile)
+        check_earth_and_constellations(mobile,args.out,"mobile")
         assert mobile.locator("#objects").is_hidden()
         assert mobile.evaluate("document.documentElement.scrollWidth === innerWidth")
         canvas_pixels(mobile,90)

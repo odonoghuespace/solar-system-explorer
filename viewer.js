@@ -7,6 +7,8 @@ import { createSun } from './sun.js';
 import { makeShadows, ringRanges } from './shadows.js';
 import { makeTerrain } from './terrain.js';
 import { makeMagneticFields } from './magnetic.js';
+import { addEarthDetail } from './earth.js';
+import { createConstellations } from './constellations.js';
 
 const $ = id => document.getElementById(id);
 const scene = new T.Scene();
@@ -27,7 +29,7 @@ const requestedDate = query.get('date');
 if (requestedDate && Number.isFinite(Date.parse(requestedDate))) time = clamp(Date.parse(requestedDate), START, END);
 let selected = 0, overview = true, orbitsOn = true, axesOn = false, shadowsOn = true, playing = false;
 let catalog, planets, renderer, controls, wind, stamp = null, frameFit = false, renderedTime;
-let sun, shadows, magnetic, terrain;
+let sun, shadows, magnetic, terrain, constellations;
 let magneticOn = false, parentLocked = false, lockReady = false;
 let orbitDistance, lastOrbitDistance;
 let projectionDirty = true;
@@ -162,8 +164,8 @@ function setTime(ms, fromPlayback = false) {
     if (pending.has(key)) notice('Loading moon ephemerides...');
     const fraction = (time - Date.UTC(year, 0, 1)) /
       (Date.UTC(year+5, 0, 1) - Date.UTC(year, 0, 1));
-    if (fraction > .93 && year < 2100) requestPack(activeSystem(), year+5);
-    if (fraction < .04 && year > 1900) requestPack(activeSystem(), year-5);
+    if (fraction > .93 && year < chunkYear(END)) requestPack(activeSystem(), year+5);
+    if (fraction < .04 && year > chunkYear(START)) requestPack(activeSystem(), year-5);
   }
 }
 
@@ -264,6 +266,7 @@ function createBody(body, sphere) {
     view.mapReady = true;
     frame.add(sun.effects);
   } else shadows.attach(globe,view);
+  if (body.id === 399) view.setEarthDetail = addEarthDetail(T,view,textureLoader);
   view.ring = rings(view);
   view.ringExtent = Math.max(1,...view.ring.children.map(ring => ring.geometry.parameters.outerRadius));
   for (const part of [mesh,...view.ring.children]) part.userData.bodyId = body.id;
@@ -686,6 +689,16 @@ function bind() {
   };
   $('top').onclick = () => frameCamera(true);
   $('about').onclick = () => $('information').showModal();
+  $('constellations').onclick = async e => {
+    const button = e.currentTarget, on = button.getAttribute('aria-pressed') === 'false';
+    button.setAttribute('aria-pressed',String(on));
+    try {
+      await constellations.setEnabled(on);
+    } catch {
+      button.setAttribute('aria-pressed','false');
+      notice('Constellations could not be loaded. Try again.');
+    }
+  };
   $('play').onclick = playToggle;
   const step = dir => setTime(time+dir*Number($('rate').value)*DAY*1000);
   $('previous').onclick = () => step(-1);
@@ -816,6 +829,7 @@ async function main() {
   sun = createSun(T);
   shadows = makeShadows(T,bodies.get(10).radii[0]/catalog.auKm);
   terrain = makeTerrain(T);
+  constellations = createConstellations(T,scene,catalog.matrix);
   // The centered meridian of an east-positive map is +X; east lies toward -Z.
   for (const body of catalog.bodies) createBody(body, sphere);
   magnetic = makeMagneticFields(T, views);
@@ -859,6 +873,7 @@ async function main() {
     followCME();
     if (projectionDirty) updateProjection();
     controls.update();
+    constellations.update(camera,dom.clientHeight);
     terrain.update(views.get(selected),camera,dom.clientHeight,shadowsOn);
     const sunPixels = views.get(10).radius*dom.clientHeight /
       (2*Math.tan(camera.fov*DEG/2)*Math.max(camera.position.length(),camera.near));
@@ -868,6 +883,15 @@ async function main() {
     requestAnimationFrame(animate);
   }
   if (query.has('qa')) window.solarQA = {
+    setEarthDetail(visible) { views.get(399).setEarthDetail(visible); },
+    earthView(day) {
+      const v = views.get(399);
+      const distance = camera.position.distanceTo(v.world);
+      const direction = v.world.clone().normalize().multiplyScalar(day ? -1 : 1);
+      if (!day) direction.addScaledVector(worldUp,.48).normalize();
+      camera.position.copy(v.world).addScaledVector(direction,distance);
+      controls.update();
+    },
     setSky(visible) {
       scene.background = visible && milkyWay ? milkyWay : darkSky;
     },
@@ -884,6 +908,8 @@ async function main() {
       renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState, shadowsOn,
       skyReady:!!milkyWay, skyWidth:milkyWay?.image.width,
       maxTextureSize:renderer.capabilities.maxTextureSize,
+      constellations:constellations.visible(),
+      earthDetail:['lights','clouds'].every(name=>views.get(399).earthDetail[name]),
       cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,
         texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),
