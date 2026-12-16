@@ -13,8 +13,10 @@ catalog of planetary satellites.
 - Turn on orbit traces and pole arrows independently. The arrow indicates the
   IAU body-frame north pole (not angular momentum for retrograde bodies).
 - **Shadows** shows ring shadows, planetary shadows on the rings, and
-  eclipses by the moons. The Sun has an animated procedural surface, corona
-  and prominences.
+  eclipses by the moons. Close views of the Moon, Mars, Phobos, Deimos,
+  Mimas, Enceladus and Hyperion also get terrain shadows from measured relief.
+  Terrain data loads on demand. The Sun has an animated procedural surface,
+  corona and prominences.
 - **Magnetic field** shows the internal field of Earth, Jupiter, Saturn,
   Uranus or Neptune when following the planet or one of its moons.
 - **Lock orbital view** follows a planet or moon in its rotating orbital frame.

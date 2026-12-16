@@ -5,6 +5,7 @@ import { DAY, DEG, START, END, clamp, wrap, epochSeconds, attitude, toWorld,
 import { makeWind } from './wind.js';
 import { createSun } from './sun.js';
 import { makeShadows, ringRanges } from './shadows.js';
+import { makeTerrain } from './terrain.js';
 import { makeMagneticFields } from './magnetic.js';
 
 const $ = id => document.getElementById(id);
@@ -23,7 +24,7 @@ const requestedDate = query.get('date');
 if (requestedDate && Number.isFinite(Date.parse(requestedDate))) time = clamp(Date.parse(requestedDate), START, END);
 let selected = 0, overview = true, orbitsOn = true, axesOn = false, shadowsOn = true, playing = false;
 let catalog, planets, renderer, controls, wind, stamp = null, frameFit = false, renderedTime;
-let sun, shadows, magnetic;
+let sun, shadows, magnetic, terrain;
 let magneticOn = false, parentLocked = false, lockReady = false;
 let orbitDistance, lastOrbitDistance;
 let projectionDirty = true;
@@ -818,6 +819,7 @@ async function main() {
   const sphere = new T.SphereGeometry(1, 64, 40);
   sun = createSun(T);
   shadows = makeShadows(T,bodies.get(10).radii[0]/catalog.auKm);
+  terrain = makeTerrain(T);
   // The centered meridian of an east-positive map is +X; east lies toward -Z.
   for (const body of catalog.bodies) createBody(body, sphere);
   magnetic = makeMagneticFields(T, views);
@@ -862,6 +864,7 @@ async function main() {
     if (projectionDirty) updateProjection();
     controls.update();
     stars.position.copy(camera.position);
+    terrain.update(views.get(selected),camera,dom.clientHeight,shadowsOn);
     const sunPixels = views.get(10).radius*dom.clientHeight /
       (2*Math.tan(camera.fov*DEG/2)*Math.max(camera.position.length(),camera.near));
     sun.tick(now,sunPixels);
@@ -886,6 +889,8 @@ async function main() {
         texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),
         tilt:v.frame.quaternion.toArray(), frameScale:v.frame.scale.x, ringExtent:v.ringExtent,
         shadowCasters:shadows.casters(v.body.id),
+        terrain:v.terrain ? {active:!!v.terrain.shadows.value,loaded:!!v.terrain.asset,
+          source:v.terrain.asset?.source,error:v.terrain.error} : null,
         line:v.line?.visible ?? false, orbitSample:v.line?.visible
           ? Array.from(v.line.geometry.attributes.position.array.slice(0,3),n => n*v.line.scale.x) : null}))})
   };

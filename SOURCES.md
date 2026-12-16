@@ -117,6 +117,35 @@ finite solar disk; the projected oblate primary shadows its rings. Thin
 ring bands have illustrative opacities, with the Cassini Division left open.
 The Sun's animated surface, corona and prominences are procedural.
 
+### Measured terrain
+
+- Moon: [NASA SVS CGI Moon Kit / LRO LOLA](https://svs.gsfc.nasa.gov/4720/),
+  `ldem_16_uint.tif` as `moon.tif`, resampled to 4096 x 2048.
+- Mars: Mars Global Surveyor MOLA
+  [MEGDR mean radius](https://pds-geosciences.wustl.edu/mgs/mgs-m-mola-5-megdr-l3-v1/mgsl_300x/meg016/),
+  `megr90n000eb.img` as `mars-radius.img`, resampled to 4096 x 2048.
+- Enceladus: [USGS Cassini DEM, Schenk & McKinnon (2024)](https://astrogeology.usgs.gov/search/map/enceladus-cassini-global-dem-200m-schenk)
+  as `enceladus.tif`, added to its triaxial reference and resampled to 2048 x 1024.
+- Phobos: [Willner et al., Mars Express HRSC/Viking](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/dsk/satellites/),
+  `phobos_2014_09_22.bds` as `phobos.bds`, traced onto 1024 x 512.
+- Deimos: [Ernst et al. (2023) SPC](https://doi.org/10.1186/s40623-023-01814-7),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  Mimas: [Gaskell Cassini/Voyager shape](https://doi.org/10.26033/22n9-v553).
+  Hyperion: [Thomas, Joseph & Ansty, Saturn Small Moon Shape Models](https://doi.org/10.26033/ewy3-jy61),
+  [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+  Their respective `deimos.cmod`, `mimas.cmod` and `hyperion.cmod` from
+  [CelestiaContent](https://github.com/CelestiaProject/CelestiaContent/tree/master/models)
+  were converted to 512 x 256 radial grids.
+
+Regenerate with `python tools/export_terrain.py /path/to/source/files`.
+The viewer samples the measured heights along short rays toward the simulated
+Sun, with an approximate soft edge, and uses local terrain slopes for lighting.
+Phobos, Deimos and Hyperion also use the radial shape for their silhouettes after
+the terrain loads. Hyperion has no reliable date-dependent rotation in this
+viewer, so its displayed orientation and shadow timing are illustrative.
+This is a visualization, not a terrain-illumination product: small features
+below the grid resolution and some distant horizon shadows are not resolved.
+
 ## Magnetic fields
 
 The body-fixed traces are reused from the

@@ -1,3 +1,5 @@
+import { terrainCode, terrainIds, terrainUniforms } from './terrain.js';
+
 const MAX_CASTERS = 8;
 
 export const ringRanges = {
@@ -92,6 +94,7 @@ float sunlightAt(vec3 point) {
 
 export function makeShadows(T, solarRadiusAU) {
   const records = new Map();
+  const rotation = new T.Matrix4();
   const delta = new T.Vector3(), offset = new T.Vector3(), ray = new T.Vector3();
   const darkGlobe = T.ShaderChunk.lights_fragment_begin.replace(
     'getDirectionalLightInfo( directionalLight, directLight );',
@@ -110,7 +113,9 @@ export function makeShadows(T, solarRadiusAU) {
     };
     records.set(body.id,data);
     const hasRings = !!ringOpacity[body.id];
-    material.customProgramCacheKey = () => `solar-shadows-${isRing}-${hasRings}`;
+    const terrain = !isRing && terrainIds.has(body.id) ? terrainUniforms(T) : null;
+    if (terrain) view.terrain = terrain;
+    material.customProgramCacheKey = () => `solar-shadows-${isRing}-${hasRings}-${!!terrain}`;
     material.onBeforeCompile = shader => {
       const {casters,...uniforms} = data;
       Object.assign(shader.uniforms,uniforms,{physicalScale:view.physicalScale});
@@ -118,11 +123,29 @@ export function makeShadows(T, solarRadiusAU) {
         shader.vertexShader.replace('#include <project_vertex>',
           '#include <project_vertex>\nshadowPoint = (mat3(modelMatrix) * transformed) * physicalScale;');
       const define = isRing ? '#define SHADOW_RING_RECEIVER\n' : hasRings ? '#define SHADOW_RING_CASTER\n' : '';
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n'+define+shadowCode);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>',
+        '#include <common>\n'+define+shadowCode+(terrain ? terrainCode : ''));
+      if (terrain) Object.assign(shader.uniforms,{
+        terrainEnabled:terrain.enabled, terrainShadows:terrain.shadows, terrainGrid:terrain.grid,
+        terrainParams:terrain.params, terrainWorldToBody:terrain.worldToBody,
+      });
+      const terrainLight = terrain ? `
+        float localLight=1.0;
+        if (terrainEnabled>0.0) {
+          vec3 terrainUnit=normalize(terrainWorldToBody*shadowPoint);
+          float radius=terrainRadius(terrainUnit);
+          vec3 localNormal=terrainNormal(terrainUnit,radius);
+          if (terrainShadows>0.0) {
+            vec3 sunLocal=normalize(terrainWorldToBody*toSun);
+            localLight=terrainLight(terrainUnit,radius,localNormal,sunLocal);
+          }
+          normal=normalize(mat3(viewMatrix)*transpose(terrainWorldToBody)*localNormal);
+        }
+      `+darkGlobe.replace('sunlightAt(shadowPoint)','sunlightAt(shadowPoint)*localLight') : darkGlobe;
       shader.fragmentShader = isRing
         ? shader.fragmentShader.replace('#include <opaque_fragment>',
           'outgoingLight *= 0.08 + 0.92*sunlightAt(shadowPoint);\n#include <opaque_fragment>')
-        : shader.fragmentShader.replace('#include <lights_fragment_begin>',darkGlobe);
+        : shader.fragmentShader.replace('#include <lights_fragment_begin>',terrainLight);
     };
   }
 
@@ -138,6 +161,10 @@ export function makeShadows(T, solarRadiusAU) {
       toSun.value.copy(ray);
       solarAngle.value = solarRadiusAU/distance;
       ringNormal.value.set(0,1,0).applyQuaternion(frame.quaternion);
+      if (view.terrain) {
+        view.terrain.worldToBody.value
+          .setFromMatrix4(rotation.makeRotationFromQuaternion(frame.quaternion)).transpose();
+      }
       globeBlocker.value.w = Number(enabled);
       const bands = enabled ? ringOpacity[body.id] ?? [] : [];
       ringBands.value.forEach((vec,i) => {

@@ -74,6 +74,28 @@ def check_shadow_pixels(page, out, name, minimum):
     wait(page, "solarQA.state().shadowsOn")
 
 
+def check_terrain(page, url, out, name, id, minimum):
+    requests = []
+    page.on("request", lambda request: requests.append(request.url)
+            if "/assets/terrain/" in request.url else None)
+    page.goto(urljoin(url, "?qa&date=2026-12-14T12:00:00Z"), wait_until="domcontentloaded")
+    wait(page, "window.solarQA && solarQA.state().renderer.calls>=20")
+    assert not requests
+    page.goto(urljoin(url, f"?qa&body={name}&date=2026-12-14T12:00:00Z"),
+              wait_until="domcontentloaded")
+    body_check = f"solarQA.state().bodies.find(b=>b.id==={id})"
+    wait(page, f"window.solarQA && {body_check}.terrain.active && {body_check}.texture")
+    assert len(requests) == 1 and requests[0].endswith(f"/{id}.bin.gz"), requests
+    page.get_by_role("button", name="Orbit lines").click()
+    page.locator("#scene").focus()
+    for _ in range(12):
+        page.keyboard.press("ArrowRight")
+    check_shadow_pixels(page, out, f"terrain-{name}", minimum)
+    assert body(state(page), id)["terrain"]["loaded"]
+    assert len(requests) == 1
+    canvas_pixels(page)
+
+
 def set_date(page, date, hour="12:00"):
     page.locator("#day").fill(date)
     page.locator("#time").fill(hour)
@@ -454,6 +476,7 @@ def main():
         capture(page,args.out,"cme-archive-2026")
         page.locator("#wind-mode").select_option("parker")
         wait(page,"solarQA.state().wind==='parker' && solarQA.state().selected===0")
+        check_terrain(page,url,args.out,"Moon",301,40)
         mobile = browser.new_page(viewport={"width":390,"height":844}, has_touch=True, is_mobile=True, device_scale_factor=1)
         mobile.on("pageerror", lambda error: failures.append(str(error)))
         mobile.on("response", lambda r: failures.append(f"{r.status} {r.url}") if r.status >= 400 else None)
@@ -521,6 +544,7 @@ def main():
         capture(mobile,args.out,"mobile-cme-compact")
         show_wind.tap()
         assert not mobile.get_by_role("checkbox",name="Solar wind",exact=True).is_checked()
+        check_terrain(mobile,url,args.out,"Mimas",601,40)
         mobile.get_by_role("checkbox",name="Solar wind",exact=True).check()
         mobile.get_by_role("combobox",name="CME run").select_option("outer")
         wait(mobile,f"solarQA.state().time==={first_utc}")
@@ -552,7 +576,7 @@ def main():
         assert not mobile.get_by_role("checkbox",name="Solar wind",exact=True).is_checked()
         assert not failures, failures
         browser.close()
-    print("Desktop/mobile WebGL, magnetic fields, parent lock, shadows, Sun, ephemerides, Parker flow, and CME tracking passed.")
+    print("Desktop/mobile WebGL, measured terrain shadows, magnetic fields, orbital lock, Sun, ephemerides, Parker flow, and CME tracking passed.")
 
 
 if __name__ == "__main__":
