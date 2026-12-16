@@ -52,6 +52,10 @@
 - Some maps are lower than 2K or include areas with incomplete observation
   coverage. Their prime-meridian registration is illustrative where not
   specified by the supplying archive.
+- Pluto: the [USGS New Horizons LORRI/MVIC global mosaic](https://www.usgs.gov/media/images/pluto-global-mosaic-new-horizons-july-2017)
+  (public domain, NASA/JHUAPL/SwRI), resampled to 2K. Unobserved terrain
+  remains unmapped. Centre positions use [JPL PLU060](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/satellites/plu060.cmt)
+  with DE440s, and rotation uses IAU Pluto coefficients from PCK00011.
 - Milky Way and stars: [NASA SVS Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851/),
   NASA Goddard Space Flight Center Scientific Visualization Studio / Ernie Wright.
   The native 8K celestial map (4K on devices with smaller texture limits) is
@@ -127,17 +131,15 @@
 - **2024 latitude run:** [Predictive Science HelioMAS](https://www.predsci.com/mhdweb/overview.php)
   HMI MAST 0201 wind maps at 30 solar radii (Carrington rotations 2276–2301)
   are blended in time and used at SURF's 21.5 solar-radius inner boundary.
-  Independent SURF/HUXt radial solves use 11 latitude slices from 80° S to
-  80° N and 192 longitude rays per slice, with 48 longitudes for the displayed
-  wind. The run spins up from October 2023, displays from January 2024, and
+  Independent SURF/HUXt radial solves use 31 latitude slices from 80° S to
+  80° N and 576 longitude rays per slice. The run spins up from October
+  2023, displays from January 2024, and
   carries the 2024 launches through August 2025 to the 33.5 AU domain edge.
   Eruptions use the existing catalog and its observing biases; a fitted cone
   can miss every grid cell, or overlap and be superseded near the source.
   Shells connect resolved front/rear tracers only, not the shock. Wind speed
-  is solved independently on each ray. Density is the same radial
-  particle-conservation calculation as the equatorial archive; there is no
-  cross-latitude flow or magnetic deflection. The viewer draws colored
-  latitude surfaces rather than interpolating unmodeled wind at the poles.
+  is solved independently on each ray, but only the CME tracers are shipped
+  for this run. There is no cross-latitude flow or magnetic deflection.
   The model is a historical reconstruction, not measured wind.
 
 ## Shadows and Sun
@@ -197,11 +199,11 @@ python tools/fetch_cme_catalog.py --end 2026-12-14
 python tools/export_surf_history.py --through 2026-12-14T23:59:59Z
 python tools/validate_surf_history.py
 python tools/export_surf_2024.py --mas .cache/mas2024
-python tools/pack_surf_volume.py .cache/surf-2024-slices data/surf-2024-volume
+python tools/pack_surf_volume.py .cache/surf-2024-fine-slices data/surf-2024-shells
 python tools/test_viewer.py http://localhost:8769
 ```
 
 The ephemeris exporter needs NumPy, SciPy and SpiceyPy; supply pck00011.tpc,
 naif0012.tls, de440s.bsp, mar099.bsp, jup365.bsp, sat441.bsp, ura182.bsp and
-nep097.bsp. Use a separate environment with `surfs-up==1.1.0` for the SURF run.
+nep097.bsp and plu060.bsp. Use a separate environment with `surfs-up==1.1.0` for the SURF run.
 Browser testing uses Playwright and Chrome or Chromium.

@@ -1,8 +1,8 @@
 import * as T from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { DAY, DEG, START, END, clamp, wrap, epochSeconds, attitude, toWorld,
-  chunkYear, loadPack, packPosition, orbitalBounds, parkerAzimuth } from './ephemeris.js';
-import { makeWind } from './wind.js?v=2024-volume-2';
+  chunkYear, loadPack, packPosition, orbitalBounds, parkerAzimuth } from './ephemeris.js?v=pluto-1';
+import { makeWind } from './wind.js?v=2024-shells-3';
 import { createSun } from './sun.js';
 import { makeShadows, ringRanges } from './shadows.js';
 import { makeTerrain } from './terrain.js';
@@ -473,7 +473,7 @@ function frameCamera(top = false, moons = false) {
   const mobile = width < 620;
   const size = view?.radius ?? .004;
   const ringExtent = view?.ringExtent ?? 1;
-  let distance = selected ? size * ringExtent * (mobile ? 8.5 : 5.5) : (mobile ? 112 : 61);
+  let distance = selected ? size * ringExtent * (mobile ? 8.5 : 5.5) : (mobile ? 135 : 74);
   if (wind?.mode === 'cme' && !selected) distance = wind.radius * (mobile ? 3.7 : 2.8);
   if (selected === CME) {
     if (!wind.centre(cmePoint)) return;
@@ -565,12 +565,13 @@ function updateFacts() {
   if (!view) {
     $('kind').textContent = 'JPL EPHEMERIDES';
     label.textContent = 'Solar system';
-    source.textContent = `8 planets · ${catalog.bodies.length-9} moons`;
+    source.textContent = `8 planets · Pluto · ${catalog.bodies.filter(b=>b.parent && b.parent!==10).length} moons`;
     return;
   }
   const body = view.body, parent = bodies.get(body.parent);
   const planet = body.parent === 10, isMoon = !!body.parent && !planet;
-  $('kind').textContent = planet ? 'PLANET' : isMoon ? `MOON OF ${parent.name.toUpperCase()}` : 'STAR';
+  $('kind').textContent = body.id === 999 ? 'DWARF PLANET'
+    : planet ? 'PLANET' : isMoon ? `MOON OF ${parent.name.toUpperCase()}` : 'STAR';
   label.textContent = body.name;
   fact('Radius', `${fmt.format(body.radii[0])} km`);
   if (planet && view.group.visible) fact('From Sun', `${fmt.format(view.world.length())} AU`);
@@ -804,9 +805,9 @@ function updateProjection() {
 }
 
 async function main() {
-  const response = await fetch('./data/catalog.json');
+  const response = await fetch('./data/catalog.json?v=pluto-1');
   if (!response.ok) throw new Error('Object catalog could not be loaded.');
-  [catalog, planets] = await Promise.all([response.json(),loadPack('planets')]);
+  [catalog, planets] = await Promise.all([response.json(),loadPack('planets','?v=pluto-1')]);
   for (const b of catalog.bodies) {
     b.moons = catalog.bodies.filter(m => m.parent === b.id && b.id !== 10);
     bodies.set(b.id, b);

@@ -49,6 +49,7 @@ def main():
     for name in ("mar099.bsp","jup365.bsp","sat441.bsp","ura182.bsp","nep097.bsp"):
         spice.furnsh(str(args.satellites/name))
     spice.furnsh(str(next(args.kernels.rglob("de440s.bsp"))))
+    spice.furnsh(str(args.satellites/"plu060.bsp"))
     data_dir = ROOT/"data"
     catalog = json.loads((data_dir/"catalog.json").read_text())
     matrix = np.asarray(catalog["matrix"])
@@ -71,7 +72,7 @@ def main():
             pack = f"{parent}-{int(s[:4])//5*5}" if moon else "planets"
             index = json.loads((data_dir/f"{pack}.json").read_text())
             data = np.fromfile(data_dir/f"{pack}.bin",dtype="<f4" if moon else "<f8")
-            code = id//100 if not moon and id>=499 else id
+            code = id//100 if not moon and 499 <= id <= 899 else id
             actual = spice.spkpos(str(code),et,"ECLIPJ2000","NONE",str(parent))[0]
             estimate = sample(data,index[str(id)],et)
             error = np.linalg.norm(actual-estimate)

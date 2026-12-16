@@ -7,7 +7,7 @@ const get = async (name, type) => {
 export async function openCME(domain) {
   const volume = domain === 'volume2024';
   const history = volume || domain === 'history';
-  const prefix = volume ? 'surf-2024-volume/' : history ? 'surf-continuous/' : '';
+  const prefix = volume ? 'surf-2024-shells/' : history ? 'surf-continuous/' : '';
   async function inflate(name) {
     const blob = await get(prefix+name,'blob');
     return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip')));
@@ -17,7 +17,7 @@ export async function openCME(domain) {
     history ? inflate(volume ? 'events.json.gz' : 'detail-events.json.gz').then(r => r.json()) : null,
   ]);
   if (history) {
-    if (volume ? meta.format !== 'surf-latitude-volume-v1' || meta.planeFormat !== 'delta-log-u8-density-tracks-v3'
+    if (volume ? meta.format !== 'surf-latitude-shells-v2' || meta.planeFormat !== 'delta-tracks-v3'
       : meta.format !== 'delta-log-u8-density-tracks-v3') throw new Error('Unknown archive data format.');
     meta.events = events;
   }
@@ -41,12 +41,12 @@ export async function openCME(domain) {
   const MAX_BLOCKS = 10;
 
   function decodeTracks(bytes, part) {
-    const head = part.count*2*cells;
+    const head = volume ? 0 : part.count*2*cells;
     const sizes = new Uint16Array(bytes,head,part.count);
     const body = new Uint8Array(bytes,head+2*part.count);
     const n = sizes.reduce((sum,len) => sum+len,0);
     if (body.length !== 8*n) throw new Error('Invalid archive track block.');
-    const prev = new Map();
+    const prev = new Uint32Array(events.length*ntl);
     let at = 0;
     return Array.from(sizes,len => {
       const rows = new Uint16Array(4*len);
@@ -54,10 +54,10 @@ export async function openCME(domain) {
         const word = k => body[(2*k)*n+at] | body[(2*k+1)*n+at]<<8;
         const id = word(0), ray = word(1);
         if (id >= events.length || ray >= ntl) throw new Error('Invalid archive tracer index.');
-        const key = id*ntl+ray, last = prev.get(key) ?? 0;
+        const key = id*ntl+ray, last = prev[key];
         const front = (word(2)+(last & 65535)) & 65535;
         const rear = (word(3)+(last >>> 16)) & 65535;
-        prev.set(key,front | rear<<16);
+        prev[key] = front | rear<<16;
         rows.set([id,ray,front,rear],i*4);
       }
       return rows;
@@ -80,10 +80,10 @@ export async function openCME(domain) {
           const data = Array.from(sizes,size => {
             const plane = bytes.slice(offset,offset+size);
             offset += size;
-            return {bytes:plane,tracks:decodeTracks(plane,part)};
+            return decodeTracks(plane,part);
           });
           if (offset !== bytes.byteLength) throw new Error('Incomplete SURF latitude block.');
-          if (cache.size >= 4) cache.delete(cache.keys().next().value);
+          if (cache.size >= 3) cache.delete(cache.keys().next().value);
           cache.set(index,data);
           return data;
         }
@@ -108,7 +108,12 @@ export async function openCME(domain) {
       return result;
     };
     const ix = index-part.start, base = ix*cells;
-    const raw = decoded[ix], tracks = new Map();
+    const tracks = frameTracks(decoded[ix]);
+    return {speed:field(base),density:field(part.count*cells+base),tracks};
+  }
+
+  function frameTracks(raw) {
+    const tracks = new Map();
     for (let p = 0; p < raw.length; p += 4) {
       const id = raw[p], j = raw[p+1];
       if (!tracks.has(id)) tracks.set(id,new Float32Array(2*ntl).fill(NaN));
@@ -116,7 +121,7 @@ export async function openCME(domain) {
       tracer[j] = raw[p+2]*meta.trackStepAU;
       tracer[ntl+j] = raw[p+3] === 65535 ? NaN : raw[p+3]*meta.trackStepAU;
     }
-    return {speed:field(base),density:field(part.count*cells+base),tracks};
+    return tracks;
   }
 
   return {
@@ -127,11 +132,12 @@ export async function openCME(domain) {
       const part = meta.chunks[k];
       const offset = (index-part.start)*bytesPerFrame;
       // Warm the neighbouring block when approaching either edge.
-      if (k+1 < meta.chunks.length && index % meta.framesPerFile > meta.framesPerFile-7) {
+      const warm = volume ? 2 : 6;
+      if (k+1 < meta.chunks.length && index % meta.framesPerFile >= meta.framesPerFile-warm) {
         void block(k+1).catch(() => {});
       }
-      if (k > 0 && index % meta.framesPerFile < 6) void block(k-1).catch(() => {});
-      if (volume) return data.map(plane => historyFrame(plane,part,index));
+      if (k > 0 && index % meta.framesPerFile < warm) void block(k-1).catch(() => {});
+      if (volume) return data.map(plane => ({tracks:frameTracks(plane[index-part.start])}));
       if (history) return historyFrame(data,part,index);
       const {bytes} = data;
       return {

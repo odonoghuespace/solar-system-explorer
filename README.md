@@ -2,7 +2,7 @@
 
 [Open the viewer](https://odonoghuespace.github.io/solar-system-explorer/).
 
-An interactive Three.js orrery with all eight planets and 21 major moons, including
+An interactive Three.js orrery with all eight planets, Pluto, and 21 major moons, including
 Phobos, Deimos, the four Galilean moons, eight of Saturn's major moons, the five
 classical Uranian moons, Triton and Earth's Moon. This is not an exhaustive
 catalog of planetary satellites.
@@ -46,12 +46,12 @@ catalog of planetary satellites.
   The outlines use 432 longitude rays (0.83 degrees apart); the speed and
   density maps use 48. SURF starts with the CME boundaries alone. Turn on
   **Solar wind** to show the flow, and use **Density × r²** to see distant compressions.
-- **2024 · 3D wind & CMEs** uses 11 modeled solar latitudes with a HelioMAS
-  wind boundary. Show all wind latitudes or inspect one at a time. Gold
-  shells connect neighboring CME tracer slices. The latest six visible
-  shells are shown by default; select **All in view** to include the rest.
-  Wind and shells can be toggled independently; the 2025 tail propagates
-  2024 launches only.
+- **2024 · 3D CME shells** connects resolved CME tracers on a 576-longitude
+  by 31-latitude grid. The default shows the latest six visible shells;
+  select **All in view** to see older shells still passing through the
+  outer solar system. The model extends to 33.5 AU, past Neptune's orbit.
+  The separate wind display is available in the 2D runs. The 2025 tail
+  propagates 2024 launches only.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded
 on demand in five-year packs. Serve the checkout with:

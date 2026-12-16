@@ -187,7 +187,8 @@ def neptune_limit(end, start=START):
 
 
 def run(events, out, through, tail_days, *, start=START, launch_end=LAUNCH_END,
-        latitude=0, nlon=LON, wind_at_boundary=None, require_crossings=True):
+        latitude=0, nlon=LON, wind_at_boundary=None, require_crossings=True,
+        tracks_only=False, parallel=True):
     end = launch_end + timedelta(days=tail_days)
     neptune = neptune_limit(end,start)
     assert RADIAL_LIMIT_AU >= 1.1*neptune, neptune
@@ -201,7 +202,7 @@ def run(events, out, through, tail_days, *, start=START, launch_end=LAUNCH_END,
         model = SURF(nlon=nlon,cr_num=int(cr),cr_lon_init=(1-cr%1)*360*u.deg,
                      frame="sidereal",latitude=latitude*u.deg,r_min=21.5*u.solRad,
                      r_max=(RADIAL_LIMIT_AU*u.AU).to(u.solRad),dr=16*u.solRad,
-                     simtime=60*u.day,dt_scale=STEP,v_max=4000*u.km/u.s,solver="huxt",parallel=True)
+                     simtime=60*u.day,dt_scale=STEP,v_max=4000*u.km/u.s,solver="huxt",parallel=parallel)
         origin = model.time_init.to_datetime(timezone=timezone.utc)
         dt = model.dt.to_value(u.s)
         sample = STEP*dt
@@ -276,13 +277,16 @@ def run(events, out, through, tail_days, *, start=START, launch_end=LAUNCH_END,
             model._chunk_n_cme = len(active)
             model.v_grid = model._zeros_grid(model.kms)
             model.solve([])
-            speed = model.v_grid.to_value(u.km/u.s).reshape(count,len(r),MAP_LON,nlon//MAP_LON).mean(axis=3)
-            assert np.isfinite(speed).all() and speed.min() > 0
             tracers = model.cme_particles_r.value*km_to_au
-            q,density = density_snapshots(previous_speed,q,speed,sample,r)
-            previous_speed = speed[-1].copy()
-            payload = bytearray(encode(speed,SPEED_LOG_ZERO,SPEED_LOG_STEP))
-            payload += encode(density,DENSITY_LOG_ZERO,DENSITY_LOG_STEP)
+            payload = bytearray()
+            track_frames = []
+            if not tracks_only:
+                speed = model.v_grid.to_value(u.km/u.s).reshape(count,len(r),MAP_LON,nlon//MAP_LON).mean(axis=3)
+                assert np.isfinite(speed).all() and speed.min() > 0
+                q,density = density_snapshots(previous_speed,q,speed,sample,r)
+                previous_speed = speed[-1].copy()
+                payload += encode(speed,SPEED_LOG_ZERO,SPEED_LOG_STEP)
+                payload += encode(density,DENSITY_LOG_ZERO,DENSITY_LOG_STEP)
             for i in range(count):
                 front,rear = tracers[:,i,0],tracers[:,i,1]
                 started[active] |= np.any(np.isfinite(front),axis=1)
@@ -297,9 +301,16 @@ def run(events, out, through, tail_days, *, start=START, launch_end=LAUNCH_END,
                     np.rint(front[tuple(tracks.T)]/TRACK_STEP_AU),
                     np.where(np.isfinite(rear[tuple(tracks.T)]),
                              np.rint(rear[tuple(tracks.T)]/TRACK_STEP_AU),65535))).astype("<u2")
-                for event,j in limits[:,:2]:
-                    track_lons[event].add(int(j))
-                payload += np.array([len(limits)],dtype="<u2").tobytes()+limits.tobytes()
+                if len(limits) > 65535:
+                    raise ValueError("Too many tracers in one snapshot")
+                if tracks_only:
+                    track_frames.append(limits)
+                else:
+                    for event,j in limits[:,:2]:
+                        track_lons[event].add(int(j))
+                    payload += np.array([len(limits)],dtype="<u2").tobytes()+limits.tobytes()
+            if tracks_only:
+                payload += packed_tracks(track_frames,len(events),nlon)
             # Do not retain old tracer slots once their entire tail has left.
             # Keep a still-injecting or not-yet-complete pulse across the restart.
             rr = np.stack([model._final_cme_r_state[j] for j in range(nlon)],axis=-1)
@@ -326,7 +337,7 @@ def run(events, out, through, tail_days, *, start=START, launch_end=LAUNCH_END,
         e["rays"] = len(track_lons[i])
         e["status"] = "tracked" if frame >= 0 or started[i] else "no resolved injection"
     first_utc = origin + timedelta(seconds=(STEP-1)*dt)
-    report = dict(domain="history",format="delta-log-u8-density-tracks-v2",first=start.isoformat(),
+    report = dict(domain="history",format="delta-tracks-v3" if tracks_only else "delta-log-u8-density-tracks-v2",first=start.isoformat(),
                   launchEnd=launch_end.isoformat(),last=end.isoformat(),catalogThrough=through.isoformat(),
                   firstSample=first_utc.isoformat(),sampleSeconds=sample,count=total,framesPerFile=FRAMES,
                   orientationUtc=origin.isoformat(),r=r.tolist(),lon=map_angles.tolist(),trackLon=angles.tolist(),

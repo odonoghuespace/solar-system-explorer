@@ -24,6 +24,7 @@ CATALOG = (
     (699, "Saturn", 10, 10759.22, "saturn", "#ead399"),
     (799, "Uranus", 10, 30685.4, "uranus", "#8bdddc"),
     (899, "Neptune", 10, 60189, "neptune", "#829fff"),
+    (999, "Pluto", 10, 90560, "pluto", "#ccb39a"),
     (301, "Moon", 399, 27.32166, "moon", "#d8dae4"),
     (401, "Phobos", 499, .31891, "phobos", "#ae9586"),
     (402, "Deimos", 499, 1.26244, "deimos", "#b0a393"),
@@ -50,7 +51,7 @@ SOURCES = {399: "DE440s", 499: "MAR099", 599: "JUP365",
            699: "SAT441", 799: "URA182", 899: "NEP097"}
 # Maximum segment duration for heliocentric barycentre trajectories.
 PLANET_STEP = {199: 18, 299: 40, 399: 32, 499: 55, 599: 95,
-               699: 125, 799: 125, 899: 125}
+               699: 125, 799: 125, 899: 125, 999: 12}
 # Max durations for center vs. barycentre; below the fastest important motion.
 CENTER_STEP = {499: 3, 599: .9, 699: 1, 799: 2, 899: 3}
 
@@ -123,6 +124,46 @@ def save_index(path, data):
     path.write_text(json.dumps(data, separators=(",", ":")) + "\n", encoding="ascii")
 
 
+def body_record(body, name, parent, period, image, color):
+    radii = pool(f"BODY{body}_RADII")
+    rotation = orientation(body)
+    if not radii or (rotation is None and body != 607):
+        raise ValueError(f"PCK radii or orientation missing for {name}")
+    maps = ROOT / "assets/maps"
+    return dict(id=body, name=name, parent=parent, period=period, radii=radii,
+                texture=f"{image}.jpg" if body != 10 and (maps / f"{image}.jpg").is_file() else None,
+                color=color, orientation=rotation,
+                source="PLU060 / DE440s" if body == 999 else SOURCES.get(parent, SOURCES.get(body, "DE440s")))
+
+
+def export_pluto(data):
+    catalog = json.loads((data/"catalog.json").read_text())
+    catalog["bodies"] = [b for b in catalog["bodies"] if b["id"] != 999]
+    index = json.loads((data/"planets.json").read_text())
+    binary = data/"planets.bin"
+    start, end = spice.str2et("1850 JAN 2 TDB"), spice.str2et("2149 DEC 29 TDB")
+    if "999" in index:
+        # The Pluto-only export always appends the series to the existing pack.
+        assert max(index.values(),key=lambda s:s["offset"]) is index["999"]
+        cut = index["999"]["offset"]*8
+    else:
+        cut = binary.stat().st_size
+    values, step, error = fit_positions(999,10,start,end,PLANET_STEP[999],"<f8")
+    if error > 30:
+        raise ValueError(f"Pluto ephemeris check failed ({error:.3f} km)")
+    with binary.open("r+b") as f:
+        f.seek(cut)
+        f.write(values.tobytes())
+        f.truncate()
+    index["999"] = dict(offset=cut//8,start=start,step=step,count=len(values),degree=DEGREE,
+                        checkMaxErrorKm=round(error,6))
+    pluto = body_record(*next(row for row in CATALOG if row[0]==999))
+    catalog["bodies"].insert(next(i for i,b in enumerate(catalog["bodies"]) if b["id"]==899)+1,pluto)
+    save_index(data/"planets.json",index)
+    save_index(data/"catalog.json",catalog)
+    print(f"Pluto: validated centre positions, max {error:.3g} km error")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--kernels", type=Path, required=True, help="Directory with DE440s, PCK and LSK")
@@ -130,30 +171,23 @@ def main():
     ap.add_argument("--system", type=int, action="append", help="Export only these moon systems")
     ap.add_argument("--catalog-only", action="store_true")
     ap.add_argument("--planets-only", action="store_true")
+    ap.add_argument("--pluto-only", action="store_true")
     args = ap.parse_args()
     paths = [*sorted(args.kernels.rglob("*.tls")), *sorted(args.kernels.rglob("*.tpc")),
-             *[args.satellites / file for file in
-               ("mar099.bsp", "jup365.bsp", "sat441.bsp", "ura182.bsp", "nep097.bsp")],
-             *sorted(args.kernels.rglob("de440s.bsp"))]
+             *([] if args.pluto_only else [args.satellites / file for file in
+               ("mar099.bsp", "jup365.bsp", "sat441.bsp", "ura182.bsp", "nep097.bsp")]),
+             *sorted(args.kernels.rglob("de440s.bsp")), args.satellites/"plu060.bsp"]
     for path in paths:
         spice.furnsh(str(path))
+    if args.pluto_only:
+        export_pluto(ROOT/"data")
+        return
     start = spice.str2et("1900 JAN 1 TDB") - 180
     end = spice.str2et("2101 JAN 1 TDB") + 180
     # Ecliptic-of-J2000 basis for the renderer's orientation model.
     eq_to_ecl = spice.pxform("J2000", "ECLIPJ2000", 0).tolist()
     data = ROOT / "data"
-    maps = ROOT / "assets" / "maps"
-    catalog = []
-    for body, name, parent, period, image, color in CATALOG:
-        radii = pool(f"BODY{body}_RADII")
-        rotation = orientation(body)
-        if not radii or (rotation is None and body != 607):
-            raise ValueError(f"PCK radii or orientation missing for {name}")
-        record = dict(id=body, name=name, parent=parent, period=period, radii=radii,
-                      texture=f"{image}.jpg" if body != 10 and (maps / f"{image}.jpg").is_file() else None,
-                      color=color, orientation=rotation,
-                      source=SOURCES.get(parent, SOURCES.get(body, "DE440s")))
-        catalog.append(record)
+    catalog = [body_record(*row) for row in CATALOG]
     save_index(data / "catalog.json", dict(
         first=start, last=end, matrix=eq_to_ecl, bodies=catalog, auKm=AU_KM,
         leap=[pool("DELTET/DELTA_AT")[i:i+2] for i in range(0, len(pool("DELTET/DELTA_AT")), 2)]))
@@ -163,7 +197,7 @@ def main():
         index = {}
         with (data / "planets.bin").open("wb") as file:
             for body, period in PLANET_STEP.items():
-                target = body // 100 if body >= 499 else body
+                target = body // 100 if 499 <= body <= 899 else body
                 error = add_series(file, index, body, target, 10,
                                    spice.str2et("1850 JAN 2 TDB"), spice.str2et("2149 DEC 29 TDB"),
                                    period, 30, "<f8")

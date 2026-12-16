@@ -8,7 +8,7 @@ import gzip
 import json
 import os
 
-from export_surf_history import ROOT, model_time, repack, run, write_json
+from export_surf_history import ROOT, model_time, run, write_json
 import numpy as np
 from netCDF4 import Dataset
 
@@ -17,7 +17,12 @@ START = model_time("2023-10-10")
 DISPLAY_START = model_time("2024-01-01")
 LAUNCH_END = model_time("2025-01-01")
 TAIL_DAYS = 240
-LATITUDES = list(range(-80, 81, 16))
+LATITUDES = np.linspace(-80,80,31).tolist()
+LONGITUDES = 576
+
+
+def slice_dir(base, latitude):
+    return base/f"lat{latitude:.8g}"
 
 
 def profiles(directory, latitude):
@@ -54,27 +59,26 @@ def profiles(directory, latitude):
 
 
 def generate_slice(args):
-    base, mas, events, latitude, tail, nlon = args
-    path = base/f"lat{latitude}"
+    base, mas, events, latitude, tail, nlon, parallel = args
+    path = slice_dir(base,latitude)
     if (path/"detail.json").exists():
         meta = json.loads((path/"detail.json").read_text())
-        if meta.get("format") == "delta-log-u8-density-tracks-v3":
+        if (meta.get("format") == "delta-tracks-v3" and len(meta["trackLon"]) == nlon
+                and model_time(meta["last"]) == LAUNCH_END+timedelta(days=tail)):
             return
     path.mkdir(parents=True, exist_ok=True)
     run(events,path,LAUNCH_END-timedelta(seconds=1),tail,start=START,
         launch_end=LAUNCH_END,latitude=latitude,nlon=nlon,
-        wind_at_boundary=profiles(mas,latitude),require_crossings=False)
-    meta = json.loads((path/"detail.json").read_text())
-    repack(path,meta)
-    write_json(path/"detail.json",meta)
+        wind_at_boundary=profiles(mas,latitude),require_crossings=True,
+        tracks_only=True,parallel=parallel)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mas", type=Path, default=ROOT/".cache/mas2024")
-    parser.add_argument("--out", type=Path, default=ROOT/".cache/surf-2024-slices")
-    parser.add_argument("--workers", type=int, default=3)
-    parser.add_argument("--latitudes", type=int, nargs="+", default=LATITUDES)
+    parser.add_argument("--out", type=Path, default=ROOT/".cache/surf-2024-fine-slices")
+    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--latitudes", type=float, nargs="+", default=LATITUDES)
     parser.add_argument("--tail-days", type=int, default=TAIL_DAYS)
     args = parser.parse_args()
     catalog = ROOT/"data/surf-continuous/catalog-inputs.json.gz"
@@ -82,7 +86,8 @@ def main():
         events = [e for e in json.load(f) if START <= model_time(e["injection"]) < LAUNCH_END]
     print(f"{len(events)} catalogued cones including 2023 spin-up; {len(args.latitudes)} latitude slices",flush=True)
     os.environ.setdefault("LOKY_MAX_CPU_COUNT","4")
-    tasks = [(args.out,args.mas,events,lat,args.tail_days,192) for lat in args.latitudes]
+    tasks = [(args.out,args.mas,events,lat,args.tail_days,LONGITUDES,args.workers==1)
+             for lat in args.latitudes]
     if args.workers == 1:
         for task in tasks:
             generate_slice(task)
@@ -90,7 +95,7 @@ def main():
         with ProcessPoolExecutor(max_workers=args.workers) as pool:
             list(pool.map(generate_slice,tasks))
     latitudes = sorted(args.latitudes)
-    first_slice = args.out/f"lat{latitudes[0]}"
+    first_slice = slice_dir(args.out,latitudes[0])
     meta = json.loads((first_slice/"detail.json").read_text())
     with gzip.open(first_slice/"detail-events.json.gz","rt") as f:
         shared = json.load(f)
@@ -99,9 +104,6 @@ def main():
             e.pop(key,None)
     payload = json.dumps(shared,separators=(",",":")).encode()
     (args.out/"events.json.gz").write_bytes(gzip.compress(payload,mtime=0))
-    for lat in latitudes:
-        folder = args.out/f"lat{lat}"
-        (folder/"detail-events.json.gz").unlink(missing_ok=True)
     write_json(args.out/"volume.json",{
         **meta,"domain":"volume2024","first":DISPLAY_START.isoformat(),"latitudes":latitudes,
         "boundary":"Predictive Science HelioMAS HMI MAST standard 0201",

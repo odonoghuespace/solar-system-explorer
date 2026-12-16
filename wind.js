@@ -1,6 +1,6 @@
 import { DAY, parkerAzimuth, wrap } from './ephemeris.js';
-import { openCME, frameAtUtc, metric, tracerSegments, tracerTarget, interpolateTracers, radialMotion } from './surf-cme.js?v=2024-volume-2';
-import { makeVolume } from './surf-volume.js?v=2024-volume-2';
+import { openCME, frameAtUtc, metric, tracerSegments, tracerTarget, interpolateTracers, radialMotion } from './surf-cme.js?v=2024-shells-3';
+import { makeVolume } from './surf-volume.js?v=2024-shells-3';
 
 export function makeWind(T, scene, auKm, onChange, clock) {
   const $ = id => document.getElementById(id);
@@ -38,7 +38,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   const cmeRuns = new Map();
   const cmeMeshes = new Map();
   const cmeCache = new Map();
-  let volumeView = null, paintedLat, paintedCmes;
+  let volumeView = null, paintedCmes;
   const outline = new T.LineSegments(new T.BufferGeometry(), new T.LineBasicMaterial({
     color:0xffd89a, transparent:true, opacity:1, depthWrite:false,
   }));
@@ -137,18 +137,14 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     outline.visible = ready && $('cme-tracer').checked &&
       domain !== 'volume2024' &&
       Number.isFinite(outline.geometry.drawRange.count) && outline.geometry.drawRange.count > 0;
-    volumeView?.layers(ready && domain === 'volume2024',flow,$('cme-tracer').checked,$('cme-lat').value);
+    volumeView?.layers(ready && domain === 'volume2024',$('cme-tracer').checked);
     $('cme-legend').dataset.muted = String(!flow);
     $('cme-field').disabled = !flow;
   }
 
   function showCME(run, frame, k, next=frame, fraction=0) {
     const {meta:m} = run;
-    const field = $('cme-field').value, range = run.history && field === 'speed' ? archiveSpeed : metric[field];
-    const showFlow = $('cme-flow').checked;
-    writeLegend(range.labels);
     if (run.volume) {
-      if (showFlow) volumeView.paintWind(frame,next,fraction,field,range,$('cme-lat').value);
       activeTracks = volumeView.paintShell(frame,next,fraction,clock.now(),pickedTrack,$('cme-events').value === 'all');
       preferredTrack = activeTracks.reduce((best,t) =>
         !best || Date.parse(t.event.injection)>Date.parse(best.event.injection) ? t : best,null);
@@ -157,6 +153,9 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       updateCmeLayers();
       return;
     }
+    const field = $('cme-field').value, range = run.history && field === 'speed' ? archiveSpeed : metric[field];
+    const showFlow = $('cme-flow').checked;
+    writeLegend(range.labels);
     const surface = cmeMeshes.get(m.domain);
     const c = surface.geometry.getAttribute('color');
     const ni = m.r.length, nj = m.lon.length;
@@ -299,13 +298,11 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     const delta = (run.times[k+1] ?? run.times[k])-run.times[k];
     const fraction = delta ? Math.min(1,Math.max(0,(ms-run.times[k])/delta)) : 0;
     const field = $('cme-field').value;
-    const latitude = $('cme-lat').value;
     const cmes = $('cme-events').value;
     if (Math.abs(paintedFraction-fraction) < (run.volume ? .04 : .012) &&
-        paintedField === field && paintedLat === latitude && paintedCmes === cmes) return;
+        paintedField === field && paintedCmes === cmes) return;
     paintedFraction = fraction;
     paintedField = field;
-    paintedLat = latitude;
     paintedCmes = cmes;
     showCME(run,frame,k,next,fraction);
   }
@@ -326,7 +323,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       : k === failedFrame && k >= 0 ? 'Frame unavailable. Move the slider to retry.'
       : run.volume ? (ms >= Date.parse(run.meta.launchEnd) ? '2025 propagation only'
         : event ? `${event.first.slice(0,10)} · ${event.method}`
-        : `${run.meta.targetAU} AU · ${run.meta.latitudes.length} modeled latitudes`)
+        : `${run.meta.targetAU} AU · ${run.meta.trackLon.length} × ${run.meta.latitudes.length} rays`)
       : run.history ? event ? `${event.first.slice(0,10)} · ${event.status === 'subgrid passive tracer' ? 'Passive tracer' : event.method}`
         : ms >= Date.parse(run.meta.launchEnd) ? '2027 propagation tail · no new launches'
         : ms >= Date.parse(run.meta.catalogThrough) ? 'After catalogue cutoff · no new launches'
@@ -347,7 +344,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       preferredTrack = null;
       const surface = cmeMeshes.get(domain);
       if (surface) surface.visible = false;
-      volumeView?.layers(false,false,false,'all');
+      volumeView?.layers(false,false);
       outline.visible = false;
     } else {
       if (run.history) paintHistory(run,ms);
@@ -389,8 +386,11 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     $('cme-inner').setAttribute('aria-pressed',String(domain==='inner'));
     $('cme-outer').setAttribute('aria-pressed',String(domain!=='inner'));
     const historical = next === 'history' || volume;
-    $('cme-lat-row').hidden = !volume;
     $('cme-events-row').hidden = !volume;
+    $('flow-control').hidden = volume;
+    $('cme-field').hidden = volume;
+    $('cme-legend').hidden = volume;
+    $('cme-inner').hidden = volume;
     $('cme-inner').disabled = historical;
     $('cme-field').options[1].textContent = historical ? 'Density (model)' : 'Density';
     fieldInfo();
@@ -404,7 +404,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     $('run-note').textContent = 'Loading CME run...';
     $('archive-source').hidden = true;
     outline.visible = false;
-    volumeView?.layers(false,false,false,'all');
+    volumeView?.layers(false,false);
     for (const surface of cmeMeshes.values()) surface.visible = false;
     try {
       if (!cmeRuns.has(next)) cmeRuns.set(next,openCME(next).catch(error => {
@@ -415,14 +415,8 @@ export function makeWind(T, scene, auKm, onChange, clock) {
       if (token !== generation || mode !== 'cme') return;
       cmeCache.set(next,run);
       if (run.volume) {
-        volumeView ??= makeVolume(T,group,run.meta,colorAt);
-        const select = $('cme-lat');
-        select.replaceChildren(new Option('All latitudes','all'),...run.meta.latitudes.map(lat =>
-          new Option(lat ? `${Math.abs(lat)}° ${lat < 0 ? 'S' : 'N'}` : 'Equator',''+lat)));
-        $('cme-flow').checked = true;
+        volumeView ??= makeVolume(T,group,run.meta);
         $('cme-tracer').checked = true;
-        $('cme-field').value = 'speed';
-        fieldInfo();
       } else if (!cmeMeshes.has(next)) cmeMeshes.set(next,makeMesh(run.meta));
       $('run-frame').min = Math.max(0,indexAt(run,run.first));
       $('run-frame').max = run.times.length-1;
@@ -477,7 +471,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     else if (k >= 0) void drawCME(k);
   };
   $('cme-tracer').onchange = updateCmeLayers;
-  $('cme-lat').onchange = $('cme-events').onchange = () => {
+  $('cme-events').onchange = () => {
     paintedFraction = NaN;
     if (samplePair && currentCME()?.volume) paintHistory(currentCME(),clock.now());
   };
@@ -525,7 +519,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
     guides.visible = mode === 'parker';
     group.visible = mode !== 'off';
     outline.visible = false;
-    volumeView?.layers(false,false,false,'all');
+    volumeView?.layers(false,false);
     for (const surface of cmeMeshes.values()) surface.visible = false;
     if (mode === 'cme') {
       if (enteringCme) $('cme-flow').checked = false;
@@ -575,9 +569,9 @@ export function makeWind(T, scene, auKm, onChange, clock) {
         first:currentCME()?.first ?? null, last:currentCME()?.last ?? null,
         fraction:Number.isFinite(paintedFraction) ? paintedFraction : null,
         tracks:activeTracks.length, tracked:pickedTrack, targetAU:currentCME()?.meta.targetAU ?? null,
-        visible:cmeReady(), flowVisible:mode === 'cme' && (!!cmeMeshes.get(domain)?.visible || !!volume?.windLevels),
+        visible:cmeReady(), flowVisible:mode === 'cme' && !!cmeMeshes.get(domain)?.visible,
         rays:currentCME()?.meta.trackLon?.length ?? null,
-        volume, traceVertices:volume ? volume.traceVertices : outline.visible ? outline.geometry.drawRange.count : 0 };
+        volume, traceVertices:outline.visible ? outline.geometry.drawRange.count : 0 };
     },
     setPlaying: setModelPlaying,
     get playbackRange() {

@@ -75,9 +75,9 @@ async function get(url, type) {
   return response[type]();
 }
 
-export async function loadPack(name) {
+export async function loadPack(name, version='') {
   const [index, binary] = await Promise.all([
-    get(`./data/${name}.json`, 'json'), get(`./data/${name}.bin`, 'arrayBuffer')
+    get(`./data/${name}.json${version}`, 'json'), get(`./data/${name}.bin${version}`, 'arrayBuffer')
   ]);
   const data = name === 'planets' ? new Float64Array(binary) : new Float32Array(binary);
   for (const s of Object.values(index)) {

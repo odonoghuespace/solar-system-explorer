@@ -71,6 +71,7 @@ svg { width: 17px; height: 17px; flex-shrink: 0; vertical-align: middle; }
 .cme-controls-row select { min-height: 30px; font-size: .78rem; }
 #cme-pane .cme-layers label { justify-content: flex-start; align-items: center; gap: 4px; margin: 5px 0; }
 .cme-layers input { margin: 0; flex-shrink: 0; min-height: 0; }
+#cme-pane .cme-layers label[hidden] { display: none; }
 #cme-flow { accent-color: var(--accent); }
 #cme-legend[data-muted="true"] { visibility: hidden; }
 #cme-follow { width: 27px; height: 26px; min-width: 27px; min-height: 26px; }

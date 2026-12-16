@@ -6,9 +6,9 @@
   <meta name="description" content="Explore the planets, moons and solar wind in an interactive, ephemeris-based 3D solar system.">
   <title>Solar System Explorer</title>
   <link rel="icon" href="./assets/maps/earth.jpg">
-  <link rel="stylesheet" href="./styles.css?v=2024-volume-2">
+  <link rel="stylesheet" href="./styles.css?v=2024-shells-3">
   <script src="./vendor/lucide.min.js" defer></script>
-  <script type="module" src="./viewer.js?v=2024-volume-2"></script>
+  <script type="module" src="./viewer.js?v=2024-shells-3"></script>
 </head>
 <body>
   <main id="workspace">
@@ -63,7 +63,7 @@
       </div>
       <div id="cme-pane" hidden>
         <div id="cme-controls">
-          <label for="cme-archive">Run <select id="cme-archive" aria-label="CME run"><option value="history">2000–2026 continuous</option><option value="volume2024">2024 · 3D wind &amp; CMEs</option><option value="outer">11 Apr 2013 detailed</option></select></label>
+          <label for="cme-archive">Run <select id="cme-archive" aria-label="CME run"><option value="history">2000–2026 continuous</option><option value="volume2024">2024 · 3D CME shells</option><option value="outer">11 Apr 2013 detailed</option></select></label>
           <div class="cme-controls-row">
             <div class="segments" role="group" aria-label="CME view">
               <button id="cme-inner" aria-pressed="false" title="Higher-resolution inner 2 AU">2 AU</button>
@@ -76,7 +76,6 @@
             <label id="flow-control" title="Show or hide the speed or density map without changing the simulation"><input id="cme-flow" type="checkbox"> Solar wind</label>
             <button id="cme-follow" class="icon" title="Follow or release the CME" aria-label="Follow CME" aria-pressed="false" disabled><i data-lucide="focus"></i></button>
           </div>
-          <label id="cme-lat-row" for="cme-lat" hidden>Wind latitude <select id="cme-lat" aria-label="Wind latitude"><option value="all">All latitudes</option></select></label>
           <label id="cme-events-row" for="cme-events" hidden>Show shells <select id="cme-events" aria-label="CME shells"><option value="recent">Recent 6</option><option value="all">All in view</option></select></label>
         </div>
         <div class="run-row">
@@ -123,7 +122,7 @@
     <p>Overview enlarges bodies for visibility. Within a focused planet system, the planet, rings, moons and their orbits scale together. True scale preserves physical sizes and distances. Orbit lines show sampled ephemerides, not fixed ellipses.</p>
     <p>Shadows use physical sizes and positions in both scale modes. The Sun's surface and prominences are procedural, not a record of solar activity on the selected date.</p>
     <p>The Parker spiral is an analytic, constant-speed magnetic field guide. The <a href="https://github.com/University-of-Reading-Space-Science/SURF">SURF</a> archive uses observed eruption dates and an idealised ambient wind. Density is transported through the modelled wind without changing its speed. The outline highlights modelled CME plasma, not a shock or magnetic field. The <a href="https://ccmc.gsfc.nasa.gov/assessment/topics/SEP/campaign2020/20130411.php">11 April 2013</a> detailed replay uses a separate hydrodynamic density model.</p>
-    <p><strong>2024 3D wind &amp; CMEs:</strong> Wind is shown at 11 modelled solar latitudes. The gold shells connect resolved CME boundaries in neighbouring slices. The model uses HelioMAS wind maps and independent radial solutions; there is no sideways flow, magnetic flux rope, or measured CME density in this view.</p>
+    <p><strong>2024 3D CME shells:</strong> Gold surfaces connect resolved CME boundaries on a 576-longitude by 31-latitude grid. The model uses HelioMAS wind maps and independent radial solutions out to 33.5 AU. This view does not display the ambient wind, and the shells do not show magnetic fields or shock fronts.</p>
     <p>Maps: <a href="https://www.solarsystemscope.com/textures/">Solar System Scope (CC BY 4.0)</a>, NASA/JPL/USGS and mission teams. Sky: <a href="https://svs.gsfc.nasa.gov/4851/">NASA SVS Deep Star Maps</a>. The <a href="./SOURCES.md">source notes</a> list individual maps and numerical checks.</p>
     <p>Earth's clouds and city lights are fixed satellite-derived composites. The day/night boundary follows the selected date and time. Constellation lines and names are from D3-Celestial.</p>
   </dialog>
