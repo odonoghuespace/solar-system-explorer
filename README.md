@@ -24,10 +24,10 @@ catalog of planetary satellites.
 - **Lock orbital view** follows a planet or moon in its rotating orbital frame.
   The camera starts with the Sun or parent planet behind it; drag, pan and zoom to
   reframe. Turning it off goes back to an inertial viewing direction.
-- **Overview** enlarges unfocused bodies for visibility. In a focused planet
-  system, the planet, its rings, moons and moon orbits enlarge together.
-  **True scale** uses physical radii and distances. It is normal for unfocused
-  moons and planets to be tiny at wide zoom.
+- **Overview** uses four times the physical size for every globe, ring
+  and moon orbit, with small markers for distant bodies. Heliocentric
+  distances are unchanged. Changing targets moves the camera, not the
+  scale of the globes. **True scale** uses physical sizes and distances.
 - **Parker spiral** shows a rotating guide and radially moving wind tracers in
   the solar equatorial plane. Play or scrub the timeline; faster wind travels
   farther in the same simulated time and produces a looser spiral.
@@ -46,12 +46,9 @@ catalog of planetary satellites.
   The outlines use 432 longitude rays (0.83 degrees apart); the speed and
   density maps use 48. SURF starts with the CME boundaries alone. Turn on
   **Solar wind** to show the flow, and use **Density × r²** to see distant compressions.
-- **2024 · 3D CME shells** connects resolved CME tracers on a 576-longitude
-  by 31-latitude grid. The default shows the latest six visible shells;
-  select **All in view** to see older shells still passing through the
-  outer solar system. The model extends to 33.5 AU, past Neptune's orbit.
-  The separate wind display is available in the 2D runs. The 2025 tail
-  propagates 2024 launches only.
+
+The former 2024 3D SURF replay is preserved at Git tag `archive/surf-2024-3d`
+and is not served by GitHub Pages.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded
 on demand in five-year packs. Serve the checkout with:

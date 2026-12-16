@@ -128,7 +128,8 @@
   feedback, or pickup-ion sources in this layer. The speed between stored
   samples is linearly interpolated for density transport. The separate April
   2013 detailed replay still uses the original pressure-coupled hydro model.
-- **2024 latitude run:** [Predictive Science HelioMAS](https://www.predsci.com/mhdweb/overview.php)
+- **Archived 2024 latitude run** (`archive/surf-2024-3d`, not part of the live viewer):
+  [Predictive Science HelioMAS](https://www.predsci.com/mhdweb/overview.php)
   HMI MAST 0201 wind maps at 30 solar radii (Carrington rotations 2276–2301)
   are blended in time and used at SURF's 21.5 solar-radius inner boundary.
   Independent SURF/HUXt radial solves use 31 latitude slices from 80° S to
@@ -198,8 +199,6 @@ python tools/estimate_surf_storage.py
 python tools/fetch_cme_catalog.py --end 2026-12-14
 python tools/export_surf_history.py --through 2026-12-14T23:59:59Z
 python tools/validate_surf_history.py
-python tools/export_surf_2024.py --mas .cache/mas2024
-python tools/pack_surf_volume.py .cache/surf-2024-fine-slices data/surf-2024-shells
 python tools/test_viewer.py http://localhost:8769
 ```
 

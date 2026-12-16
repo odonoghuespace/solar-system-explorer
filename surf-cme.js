@@ -5,20 +5,19 @@ const get = async (name, type) => {
 };
 
 export async function openCME(domain) {
-  const volume = domain === 'volume2024';
-  const history = volume || domain === 'history';
-  const prefix = volume ? 'surf-2024-shells/' : history ? 'surf-continuous/' : '';
+  const history = domain === 'history';
+  if (!history && domain !== 'inner' && domain !== 'outer') throw new Error('Unknown 2D CME run.');
+  const prefix = history ? 'surf-continuous/' : '';
   async function inflate(name) {
     const blob = await get(prefix+name,'blob');
     return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip')));
   }
   const [meta,events] = await Promise.all([
-    get(`${prefix}${volume ? 'volume' : history ? 'detail' : `surf-cme-20130411-${domain}`}.json`,'json'),
-    history ? inflate(volume ? 'events.json.gz' : 'detail-events.json.gz').then(r => r.json()) : null,
+    get(`${prefix}${history ? 'detail' : `surf-cme-20130411-${domain}`}.json`,'json'),
+    history ? inflate('detail-events.json.gz').then(r => r.json()) : null,
   ]);
   if (history) {
-    if (volume ? meta.format !== 'surf-latitude-shells-v2' || meta.planeFormat !== 'delta-tracks-v3'
-      : meta.format !== 'delta-log-u8-density-tracks-v3') throw new Error('Unknown archive data format.');
+    if (meta.format !== 'delta-log-u8-density-tracks-v3') throw new Error('Unknown archive data format.');
     meta.events = events;
   }
   const first = Date.parse(history ? meta.first : meta.event.firstObservedUtc);
@@ -41,7 +40,7 @@ export async function openCME(domain) {
   const MAX_BLOCKS = 10;
 
   function decodeTracks(bytes, part) {
-    const head = volume ? 0 : part.count*2*cells;
+    const head = part.count*2*cells;
     const sizes = new Uint16Array(bytes,head,part.count);
     const body = new Uint8Array(bytes,head+2*part.count);
     const n = sizes.reduce((sum,len) => sum+len,0);
@@ -73,20 +72,7 @@ export async function openCME(domain) {
     }
     if (!pending.has(index)) {
       const part = meta.chunks[index];
-      const promise = inflate(volume ? 'blocks/'+part.file : part.file).then(r => r.arrayBuffer()).then(bytes => {
-        if (volume) {
-          const sizes = new Uint32Array(bytes,0,meta.latitudes.length);
-          let offset = sizes.byteLength;
-          const data = Array.from(sizes,size => {
-            const plane = bytes.slice(offset,offset+size);
-            offset += size;
-            return decodeTracks(plane,part);
-          });
-          if (offset !== bytes.byteLength) throw new Error('Incomplete SURF latitude block.');
-          if (cache.size >= 3) cache.delete(cache.keys().next().value);
-          cache.set(index,data);
-          return data;
-        }
+      const promise = inflate(part.file).then(r => r.arrayBuffer()).then(bytes => {
         if (!history && bytes.byteLength !== part.count*bytesPerFrame) throw new Error('Incomplete CME frame block.');
         const data = {bytes,tracks:history ? decodeTracks(bytes,part) : null};
         if (cache.size >= MAX_BLOCKS) cache.delete(cache.keys().next().value);
@@ -125,19 +111,18 @@ export async function openCME(domain) {
   }
 
   return {
-    meta, first, boundary, last:last ?? times.at(-1), times, history, volume,
+    meta, first, boundary, last:last ?? times.at(-1), times, history,
     async frame(index) {
       const k = Math.floor(index / meta.framesPerFile);
       const data = await block(k);
       const part = meta.chunks[k];
       const offset = (index-part.start)*bytesPerFrame;
       // Warm the neighbouring block when approaching either edge.
-      const warm = volume ? 2 : 6;
+      const warm = 6;
       if (k+1 < meta.chunks.length && index % meta.framesPerFile >= meta.framesPerFile-warm) {
         void block(k+1).catch(() => {});
       }
       if (k > 0 && index % meta.framesPerFile < warm) void block(k-1).catch(() => {});
-      if (volume) return data.map(plane => ({tracks:frameTracks(plane[index-part.start])}));
       if (history) return historyFrame(data,part,index);
       const {bytes} = data;
       return {

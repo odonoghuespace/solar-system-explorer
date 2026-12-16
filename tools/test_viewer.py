@@ -159,40 +159,45 @@ def set_date(page, date, hour="12:00"):
     wait(page, f"solarQA.state().renderedTime === {ms}")
 
 
-def check_surf_volume(page,out,prefix,expected_latitudes):
-    page.get_by_role("combobox",name="CME run").select_option("volume2024")
-    wait(page,"solarQA.state().cme.domain==='volume2024' && solarQA.state().cme.visible")
-    set_date(page,"2024-05-11")
-    wait(page,"Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<116878000 && "
-              "solarQA.state().cme.volume?.triangles>100 && solarQA.state().cme.volume.verticalSpan>.25")
-    volume = state(page)["cme"]["volume"]
-    assert (volume["latitudes"],volume["longitudes"]) == (expected_latitudes,576)
-    assert volume["targetCrossings"] > 500
-    assert page.get_by_role("checkbox",name="Solar wind",exact=True).is_hidden()
-    assert page.get_by_role("combobox",name="CME map quantity").is_hidden()
-    assert not state(page)["cme"]["flowVisible"] and not state(page)["cme"]["traceVertices"]
-    before = canvas_pixels(page,95)
-    capture(page,out,f"{prefix}-surf-2024")
-    shells = page.get_by_role("combobox",name="CME shells",exact=True)
-    shells.select_option("all")
-    wait(page,f"solarQA.state().cme.volume.triangles>{volume['triangles']}")
-    wait(page,"solarQA.state().cme.volume.maxRadius>30")
-    shells.select_option("recent")
-    capture(page,out,f"{prefix}-surf-shell")
-    page.get_by_role("button",name="Follow CME",exact=True).click()
-    wait(page,"solarQA.state().selected==='cme' && solarQA.state().cme.centre")
-    page.get_by_role("button",name="Follow CME",exact=True).click()
-    page.get_by_role("checkbox",name="CME shell",exact=True).uncheck()
-    wait(page,"!solarQA.state().cme.volume.triangles")
-    assert canvas_pixels(page,95) != before
-    page.get_by_role("checkbox",name="CME shell",exact=True).check()
-    shells.select_option("all")
-    set_date(page,"2025-03-01")
-    wait(page,"Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<116878000 && "
-              "solarQA.state().cme.volume?.maxRadius>30")
-    assert "propagation" in page.locator("#run-note").inner_text()
-    page.get_by_role("combobox",name="CME run").select_option("history")
-    wait(page,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
+def check_body_scale_and_orbits(page,out,prefix):
+    import math
+
+    ids = (10,299,399,499,599,699,799,899,999)
+    def radii():
+        snapshot = state(page)
+        return {i:body(snapshot,i)["radius"] for i in ids}
+    start = radii()
+    assert math.isclose(start[299]/start[499],6051.8/3396.19,rel_tol=1e-7)
+    for id in (499,299,999):
+        target(page,id)
+        assert radii() == start
+        item = body(state(page),id)
+        assert item["orbitCentre"] == item["position"]
+        path = item["orbitPath"]
+        assert len(path) == 513*3 and path[768:771] == [0,0,0]
+        # A straight tangent locally, with shorter segments near the globe.
+        prev,next_ = path[765:768],path[771:774]
+        a,b = math.hypot(*prev),math.hypot(*next_)
+        assert a > 0 and b > 0
+        assert sum(x*y for x,y in zip(prev,next_))/(a*b) < -.999
+        assert max(a,b) < item["radius"]*.05
+        assert all(math.isfinite(x) for x in path)
+    canvas_pixels(page)
+    capture(page,out,f"{prefix}-pluto-orbit")
+    page.get_by_role("button",name="True scale",exact=True).click()
+    wait(page,"!solarQA.state().overview")
+    actual = radii()
+    assert all(math.isclose(actual[i]*4,start[i],rel_tol=1e-10) for i in ids)
+    canvas_image(page)
+    assert not any(v["marker"] for v in state(page)["bodies"])
+    target(page,499)
+    assert radii() == actual
+    page.get_by_role("button",name="Overview",exact=True).click()
+    wait(page,"solarQA.state().overview")
+    assert radii() == start
+    canvas_pixels(page)
+    capture(page,out,f"{prefix}-mars-scale")
+    page.locator("#system").click()
 
 
 def check_fields_and_lock(page, out):
@@ -274,8 +279,6 @@ def main():
     parser.add_argument("url")
     parser.add_argument("--browser")
     parser.add_argument("--out", type=Path, default=Path("test-results"))
-    parser.add_argument("--surf-preview-lats", type=int, default=31,
-                        help="Expected latitude count for a local partial simulation")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     url = args.url.rstrip("/") + "/"
@@ -285,7 +288,7 @@ def main():
             args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         # An unversioned loader could be stale while the new menu is already live.
-        for module in ("viewer.js", "wind.js", "surf-cme.js", "surf-volume.js"):
+        for module in ("viewer.js", "wind.js", "surf-cme.js"):
             page.route(urljoin(url, module), lambda route: route.abort())
         for p in [page]:
             p.on("pageerror", lambda error: failures.append(str(error)))
@@ -304,6 +307,7 @@ def main():
         assert page.locator("#kind").inner_text() == "DWARF PLANET"
         capture(page,args.out,"pluto")
         page.locator("#system").click()
+        check_body_scale_and_orbits(page,args.out,"desktop")
         check_fields_and_lock(page, args.out)
         target(page,399)
         check_earth_and_constellations(page,args.out,"desktop")
@@ -340,7 +344,7 @@ def main():
         assert abs(body(true,699)["radius"]-60268/149597870.7)<1e-12
         assert radius(true)<radius(wide)
         scale = body(wide,699)["radius"]/body(true,699)["radius"]
-        assert abs(scale-2.4) < 1e-10
+        assert abs(scale-4) < 1e-10
         for key in (699,606,602):
             full, actual = body(wide,key), body(true,key)
             assert abs(full["radius"]-actual["radius"]*scale) < 1e-12
@@ -425,7 +429,7 @@ def main():
         assert not wind_map.is_checked() and not state(page)["cme"]["flowVisible"]
         wind_map.check()
         archive = page.get_by_role("combobox",name="CME run")
-        assert archive.locator("option").count() == 3
+        assert archive.locator("option").count() == 2
         archive.select_option("outer")
         wait(page,"solarQA.state().cme.domain==='outer' && solarQA.state().cme.visible")
         first_utc = int(datetime.fromisoformat("2013-04-11T07:24:00+00:00").timestamp()*1000)
@@ -577,7 +581,6 @@ def main():
         wait(page,f"solarQA.state().cme.visible && solarQA.state().cme.tracks>0 && solarQA.state().cme.frame>{before_boundary}")
         assert datetime.fromtimestamp(state(page)["cme"]["last"]/1000, timezone.utc).year == 2027
         capture(page,args.out,"cme-archive-2026")
-        check_surf_volume(page,args.out,"desktop",args.surf_preview_lats)
         page.locator("#wind-mode").select_option("parker")
         wait(page,"solarQA.state().wind==='parker' && solarQA.state().selected===0")
         check_terrain(page,url,args.out,"Moon",301,40)
@@ -619,6 +622,7 @@ def main():
         capture(mobile, args.out, "mobile-earth-field")
         mobile.get_by_role("button", name="Magnetic field", exact=True).tap()
         mobile.get_by_role("button", name="Expand objects").click()
+        check_body_scale_and_orbits(mobile,args.out,"mobile")
         mobile.locator("#search").fill("Titan")
         target(mobile,606)
         mobile.get_by_role("button", name="Lock orbital view", exact=True).tap()
@@ -679,7 +683,6 @@ def main():
         assert before["frame"] == after["frame"] and after["visible"] and not after["flowVisible"]
         show_wind.tap()
         assert not mobile.get_by_role("checkbox",name="Solar wind",exact=True).is_checked()
-        check_surf_volume(mobile,args.out,"mobile",args.surf_preview_lats)
         check_terrain(mobile,url,args.out,"Mimas",601,40)
         assert not failures, failures
         browser.close()

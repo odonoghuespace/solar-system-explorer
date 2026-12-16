@@ -2,7 +2,7 @@ import * as T from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { DAY, DEG, START, END, clamp, wrap, epochSeconds, attitude, toWorld,
   chunkYear, loadPack, packPosition, orbitalBounds, parkerAzimuth } from './ephemeris.js?v=pluto-1';
-import { makeWind } from './wind.js?v=2024-shells-3';
+import { makeWind } from './wind.js?v=stable-scale-1';
 import { createSun } from './sun.js';
 import { makeShadows, ringRanges } from './shadows.js';
 import { makeTerrain } from './terrain.js';
@@ -36,6 +36,8 @@ let projectionDirty = true;
 let zoomScale = 1;
 let frameSystemWhenReady = false, factsStamp = '';
 const views = new Map(), bodies = new Map(), openSystems = new Set();
+const overviewScale = 4;
+let markerMap;
 const packs = new Map(), pending = new Map();
 const xy = new T.Vector3(), scratch = new T.Vector3(), focusOffset = new T.Vector3();
 const xAxis = new T.Vector3(), yAxis = new T.Vector3(), zAxis = new T.Vector3();
@@ -171,7 +173,7 @@ function setTime(ms, fromPlayback = false) {
 
 function orbitLine(body) {
   const geom = new T.BufferGeometry();
-  geom.setAttribute('position', new T.BufferAttribute(new Float32Array(385*3), 3));
+  geom.setAttribute('position', new T.BufferAttribute(new Float32Array(513*3), 3).setUsage(T.DynamicDrawUsage));
   geom.setDrawRange(0, 0);
   const line = new T.Line(geom, new T.LineBasicMaterial({
     color: body.color, transparent: true, opacity: .28, depthWrite: false
@@ -251,6 +253,12 @@ function createBody(body, sphere) {
   const axis = new T.Group();
   axis.add(bar, tip);
   frame.add(axis);
+  const marker = new T.Sprite(new T.SpriteMaterial({
+    map:markerMap,color:body.color,transparent:true,depthWrite:false,sizeAttenuation:false,
+  }));
+  marker.userData.bodyId = body.id;
+  marker.visible = false;
+  group.add(marker);
   scene.add(group);
   const label = document.createElement('button');
   label.className = 'world-label';
@@ -259,7 +267,7 @@ function createBody(body, sphere) {
   label.style.setProperty('--tint', body.color);
   label.addEventListener('click', () => choose(body.id));
   labelRoot.append(label);
-  const view = { body, group, frame, mesh, axis, label,
+  const view = { body, group, frame, mesh, axis, label, marker,
     line: body.parent ? orbitLine(body) : null, radius: 0, world: new T.Vector3(),
     physical:new T.Vector3(), physicalRadius:body.radii[0]/catalog.auKm, physicalScale:{value:1} };
   if (body.id === 10) {
@@ -276,46 +284,39 @@ function createBody(body, sphere) {
   return view;
 }
 
-function radius(body, system) {
-  const trueRadius = body.radii[0]/catalog.auKm;
-  if (!overview) return trueRadius;
-  if (body.id === 10) return trueRadius*55;
-  if (system > 10 && (system === body.id || system === body.parent)) return trueRadius*systemScale(system);
-  if (body.parent === 10) {
-    return .045 + .36 * Math.sqrt(body.radii[0]/71492);
-  }
-  return trueRadius;
+function radius(body) {
+  return body.radii[0]/catalog.auKm*displayScale();
 }
 
-function systemScale(id) {
-  if (!overview) return 1;
-  return ({399: 4, 499: 6, 599: 2.4, 699: 2.4, 799: 2.2, 899: 2.2})[id] ?? 2;
+function displayScale() {
+  return overview ? overviewScale : 1;
 }
 
 function putVector(result, value, factor=1/catalog.auKm) {
   return result.fromArray(toWorld(value)).multiplyScalar(factor);
 }
 
-function drawOrbit(view, pack, et, parent, stretch) {
+function drawOrbit(view, pack, et, stretch, fine) {
   const body = view.body, index = pack?.index[body.id];
   if (!index) { view.line.visible = false; return; }
-  const span = body.period * DAY;
-  const phase = Math.floor((et-index.start)/(span/24));
-  const key = `${index.start}:${phase}`;
+  const key = `${index.start}:${et}:${fine}`;
   if (key !== view.orbitKey) {
     view.orbitKey = key;
-    const middle = index.start + (phase+.5)*span/24;
-    const [a,b] = orbitalBounds(index.start, index.start+index.step*index.count, span, middle);
+    const [a,b] = orbitalBounds(index.start,index.start+index.step*index.count,body.period*DAY,et);
+    const centre = packPosition(pack,body.id,et);
+    const steps = fine ? 256 : 96;
     const attr = view.line.geometry.getAttribute('position');
-    for (let i = 0; i < attr.count; i++) {
-      const p = packPosition(pack, body.id, a+(b-a)*i/(attr.count-1));
-      putVector(scratch, p ?? [0,0,0]);
-      attr.setXYZ(i, scratch.x, scratch.y, scratch.z);
+    for (let i = -steps; i <= steps; i++) {
+      const t = Math.abs(i)/steps, fraction = fine ? t**4 : t;
+      const sampleTime = et+((i<0 ? a : b)-et)*fraction;
+      const [x,y,z] = packPosition(pack,body.id,sampleTime);
+      // Centre the sampled coordinates on the globe to preserve close-up precision.
+      attr.setXYZ(i+steps,(x-centre[0])/catalog.auKm,(z-centre[2])/catalog.auKm,(centre[1]-y)/catalog.auKm);
     }
     attr.needsUpdate = true;
-    view.line.geometry.setDrawRange(0, attr.count);
+    view.line.geometry.setDrawRange(0,2*steps+1);
   }
-  view.line.position.copy(parent);
+  view.line.position.copy(view.world);
   view.line.scale.setScalar(stretch);
   view.line.visible = orbitsOn;
 }
@@ -359,7 +360,7 @@ function updateState() {
       : body.id === 10 ? [0,0,0] : packPosition(planets, body.id, et);
     if (!physical) { group.visible = false; continue; }
     putVector(view.physical,physical);
-    putVector(world, physical, (isMoon ? systemScale(body.parent) : 1)/catalog.auKm);
+    putVector(world, physical, (isMoon ? displayScale() : 1)/catalog.auKm);
     if (isMoon) {
       const parent = views.get(body.parent);
       world.add(parent.world);
@@ -373,7 +374,7 @@ function updateState() {
       }
     }
     group.position.copy(world);
-    view.radius = radius(body, system);
+    view.radius = radius(body);
     view.physicalScale.value = 1/view.radius;
     frame.scale.setScalar(view.radius);
     const pose = attitude(body.orientation, et, catalog.matrix);
@@ -384,8 +385,8 @@ function updateState() {
     }
     axis.visible = axesOn && !!pose;
     if (line && orbitsOn) {
-      if (isMoon) drawOrbit(view, active, et, views.get(body.parent).world, systemScale(body.parent));
-      else drawOrbit(view, planets, et, views.get(10).world, 1);
+      drawOrbit(view,isMoon ? active : planets,et,isMoon ? displayScale() : 1,
+        body.id === selected || body.id === system);
     }
   }
   shadows.update(views,shadowsOn);
@@ -418,7 +419,7 @@ function updateState() {
         if (lockReady) {
           orbitTurn.copy(lastOrbitFrame).invert().premultiply(orbitFrame);
           // Preserve the parent's projection through eccentric orbits as well as rotation.
-          scale = orbitDistance/lastOrbitDistance;
+          if (zoomScale === 1) scale = orbitDistance/lastOrbitDistance;
         }
         camera.up.copy(orbitNormal);
       }
@@ -491,7 +492,6 @@ function frameCamera(top = false, moons = false) {
   }
   const direction = new T.Vector3().subVectors(camera.position, lastTarget).normalize();
   if (!selected || selected === CME || direction.lengthSq() < .5) direction.set(.12, 1, .65).normalize();
-  if (!selected && wind?.mode === 'cme' && wind.cmeState.domain === 'volume2024') direction.set(.28,.61,1).normalize();
   if (top) direction.set(0,1,.001).normalize();
   if (view && !top) {
     // Start on the illuminated hemisphere; subsequent dragging can see the night side.
@@ -555,7 +555,6 @@ function updateFacts() {
   if (selected === CME) {
     $('kind').textContent = 'CORONAL MASS EJECTION';
     label.textContent = wind.selectedEvent ? `${wind.selectedEvent.first.slice(0,10)} CME`
-      : wind.cmeState.domain === 'volume2024' ? '2024 CME'
       : wind.cmeState.domain === 'history' ? 'Archive CME' : '11 April 2013 CME';
     const centre = wind.centre(cmePoint);
     if (centre) fact('From Sun',`${fmt.format(centre.length())} AU`);
@@ -576,7 +575,7 @@ function updateFacts() {
   fact('Radius', `${fmt.format(body.radii[0])} km`);
   if (planet && view.group.visible) fact('From Sun', `${fmt.format(view.world.length())} AU`);
   if (isMoon && view.group.visible) fact('From parent',
-    `${fmt.format(view.world.distanceTo(views.get(parent.id).world) * catalog.auKm / systemScale(parent.id))} km`);
+    `${fmt.format(view.world.distanceTo(views.get(parent.id).world) * catalog.auKm / displayScale())} km`);
   if (body.orientation) {
     const pose = attitude(body.orientation, epochSeconds(time,catalog.leap), catalog.matrix);
     const obliquity = Math.acos(clamp(pose.north[1]*(pose.retrograde ? -1 : 1), -1, 1))/DEG;
@@ -600,11 +599,14 @@ function labels() {
     (2*Math.tan(camera.fov*DEG/2)*distanceTo(focus.world)) : 0;
   const order = [...views.values()].sort((a,b) => Number(b.body.id===selected)-Number(a.body.id===selected));
   for (const view of order) {
-    const {group, world, label, body} = view;
+    const {group, world, label, body, marker} = view;
     xy.copy(world).project(camera);
     const x = (xy.x*.5+.5)*width, y = (1-xy.y)*.5*height;
+    const angular = Math.tan(camera.fov*DEG/2);
     const offset = Math.min(260, view.radius * view.ringExtent * height /
-      (2*Math.tan(camera.fov*DEG/2)*Math.max(.00000001,distanceTo(world))));
+      (2*angular*Math.max(.00000001,distanceTo(world))));
+    marker.visible = overview && group.visible && offset < 2.5 && xy.z > -1 && xy.z < 1;
+    marker.scale.setScalar(6*angular/height);
     const y0 = y+offset+12;
     const w = body.name.length*7+12;
     const box = { left:x-w/2,right:x+w/2,top:y0-9,bottom:y0+9 };
@@ -756,10 +758,11 @@ function bind() {
     const next = btn.dataset.scale === 'overview';
     if (next === overview) return;
     const view = views.get(selected);
-    const before = view && radius(view.body,activeSystem());
+    const before = displayScale();
     overview = next;
-    if (before) zoomScale *= radius(view.body,activeSystem())/before;
+    if (view && !(parentLocked && view.body.parent === 10)) zoomScale *= displayScale()/before;
     for (const b of document.querySelectorAll('[data-scale]')) b.setAttribute('aria-pressed', String(b === btn));
+    updateState();
   };
   window.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey || $('information').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
@@ -779,7 +782,7 @@ function bind() {
     const ray = new T.Raycaster();
     ray.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1, 1-(e.clientY-r.top)/r.height*2),camera);
     const hit = ray.intersectObjects([...views.values()].filter(v => v.group.visible)
-      .flatMap(v => [v.mesh,...v.ring.children]),false)[0];
+      .flatMap(v => [v.mesh,...v.ring.children,...(v.marker.visible ? [v.marker] : [])]),false)[0];
     const disturbance = wind.hit(ray.ray);
     if (disturbance && disturbance.distance < (hit?.distance ?? Infinity)) choose(CME,disturbance.id);
     else if (hit) choose(hit.object.userData.bodyId);
@@ -833,6 +836,14 @@ async function main() {
   shadows = makeShadows(T,bodies.get(10).radii[0]/catalog.auKm);
   terrain = makeTerrain(T);
   constellations = createConstellations(T,scene,catalog.matrix);
+  const markerCanvas = document.createElement('canvas');
+  markerCanvas.width = markerCanvas.height = 32;
+  const markerContext = markerCanvas.getContext('2d');
+  markerContext.fillStyle = '#fff';
+  markerContext.beginPath();
+  markerContext.arc(16,16,14,0,2*Math.PI);
+  markerContext.fill();
+  markerMap = new T.CanvasTexture(markerCanvas);
   // The centered meridian of an east-positive map is +X; east lies toward -Z.
   for (const body of catalog.bodies) createBody(body, sphere);
   magnetic = makeMagneticFields(T, views);
@@ -915,12 +926,16 @@ async function main() {
       earthDetail:['lights','clouds'].every(name=>views.get(399).earthDetail[name]),
       cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,
-        texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),
+        texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(), marker:v.marker.visible,
         tilt:v.frame.quaternion.toArray(), frameScale:v.frame.scale.x, ringExtent:v.ringExtent,
         shadowCasters:shadows.casters(v.body.id),
         terrain:v.terrain ? {active:!!v.terrain.shadows.value,loaded:!!v.terrain.asset,
           source:v.terrain.asset?.source,error:v.terrain.error} : null,
-        line:v.line?.visible ?? false, orbitSample:v.line?.visible
+        line:v.line?.visible ?? false,
+        orbitCentre:v.line?.visible ? v.line.position.toArray() : null,
+        orbitPath:v.body.id===selected && v.line?.visible ?
+          Array.from(v.line.geometry.attributes.position.array.slice(0,3*v.line.geometry.drawRange.count)) : null,
+        orbitSample:v.line?.visible
           ? Array.from(v.line.geometry.attributes.position.array.slice(0,3),n => n*v.line.scale.x) : null}))})
   };
   requestAnimationFrame(animate);

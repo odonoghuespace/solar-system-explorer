@@ -1,4 +1,5 @@
 .cache/
+unused/
 __pycache__/
 test-results/
 data/surf-cme-*.bin
