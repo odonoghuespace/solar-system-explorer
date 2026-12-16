@@ -62,6 +62,8 @@ def canvas_image(page):
 
 def check_sky_pixels(page):
     wait(page, "solarQA.state().skyReady")
+    sky = state(page)
+    assert sky["skyWidth"] == (8192 if sky["maxTextureSize"] >= 8192 else 4096)
     with_sky = canvas_image(page)
     page.evaluate("solarQA.setSky(false)")
     without_sky = canvas_image(page)
@@ -71,7 +73,8 @@ def check_sky_pixels(page):
     x, y = width // 2, height // 2
     assert not delta.crop((x-15, y-15, x+15, y+15)).getbbox(), "Sky painted over the body"
     changed = sum(delta.histogram()[8:])
-    assert changed > width * height * .05, ("Milky Way not visible", changed)
+    # The dimmer sky can be close to the blank background away from the galaxy.
+    assert changed > width * height * .01, ("Milky Way not visible", changed)
 
 
 def check_shadow_pixels(page, out, name, minimum):

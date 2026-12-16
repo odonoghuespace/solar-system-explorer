@@ -12,6 +12,7 @@ const $ = id => document.getElementById(id);
 const scene = new T.Scene();
 const darkSky = new T.Color(0x080a10);
 scene.background = darkSky;
+scene.backgroundIntensity = .43;
 let milkyWay;
 const camera = new T.PerspectiveCamera(43, 1, 1e-9, 220);
 camera.position.set(0, 25, 33);
@@ -180,13 +181,16 @@ function orbitLine(body) {
 
 const textureLoader = new T.TextureLoader();
 function loadSky() {
-  textureLoader.load('./assets/milky-way.webp', map => {
+  const load = highRes => textureLoader.load(highRes ? './assets/milky-way-8k.webp' : './assets/milky-way.webp', map => {
     map.mapping = T.EquirectangularReflectionMapping;
     map.colorSpace = T.SRGBColorSpace;
     milkyWay = map;
     // Render at infinity behind the scene, including the smallest moons.
     scene.background = map;
+  }, undefined, () => {
+    if (highRes) load(false);
   });
+  load(renderer.capabilities.maxTextureSize >= 8192);
 }
 
 function setMap(view) {
@@ -877,7 +881,9 @@ async function main() {
       parentLocked, parentScreen:orbitParent()?.world.clone().project(camera).toArray() ?? null,
       sunScreen:views.get(10).world.clone().project(camera).toArray(),
       magneticOn, magnetic:magnetic.state(activeSystem()),
-      renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState, shadowsOn, skyReady:!!milkyWay,
+      renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState, shadowsOn,
+      skyReady:!!milkyWay, skyWidth:milkyWay?.image.width,
+      maxTextureSize:renderer.capabilities.maxTextureSize,
       cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,
         texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),

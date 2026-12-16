@@ -54,9 +54,10 @@
   specified by the supplying archive.
 - Milky Way and stars: [NASA SVS Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851/),
   NASA Goddard Space Flight Center Scientific Visualization Studio / Ernie Wright.
-  The 4K celestial map is
-  reprojected from equatorial to J2000 ecliptic coordinates and tone mapped
-  for display with `tools/export_sky.py`; it is not a photometric reference.
+  The native 8K celestial map (4K on devices with smaller texture limits) is
+  reprojected from equatorial to J2000 ecliptic coordinates with
+  `tools/export_sky.py`. Its brightness is scaled for display; it is not a
+  photometric reference.
 - Three.js r160 and OrbitControls, and Lucide, are bundled with their licenses.
 
 ## Solar wind
