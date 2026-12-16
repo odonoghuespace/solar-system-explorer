@@ -10,7 +10,9 @@ import { makeMagneticFields } from './magnetic.js';
 
 const $ = id => document.getElementById(id);
 const scene = new T.Scene();
-scene.background = new T.Color(0x080a10);
+const darkSky = new T.Color(0x080a10);
+scene.background = darkSky;
+let milkyWay;
 const camera = new T.PerspectiveCamera(43, 1, 1e-9, 220);
 camera.position.set(0, 25, 33);
 const dom = $('scene');
@@ -164,24 +166,6 @@ function setTime(ms, fromPlayback = false) {
   }
 }
 
-function createStars() {
-  let seed = 2195;
-  const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
-  const coords = [], colors = [];
-  for (let i = 0; i < 1750; i++) {
-    const mu = random()*2-1, phi = random()*Math.PI*2;
-    const r = Math.sqrt(1-mu*mu);
-    coords.push(95*r*Math.cos(phi), 95*mu, 95*r*Math.sin(phi));
-    const v = .12 + .63*random()**5;
-    colors.push(.83*v, .89*v, v);
-  }
-  const geo = new T.BufferGeometry();
-  geo.setAttribute('position', new T.Float32BufferAttribute(coords, 3));
-  geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-  return new T.Points(geo, new T.PointsMaterial({ size: 1.4, sizeAttenuation: false,
-    vertexColors: true, depthTest: false, depthWrite: false, transparent: true, opacity: .77 }));
-}
-
 function orbitLine(body) {
   const geom = new T.BufferGeometry();
   geom.setAttribute('position', new T.BufferAttribute(new Float32Array(385*3), 3));
@@ -195,6 +179,16 @@ function orbitLine(body) {
 }
 
 const textureLoader = new T.TextureLoader();
+function loadSky() {
+  textureLoader.load('./assets/milky-way.webp', map => {
+    map.mapping = T.EquirectangularReflectionMapping;
+    map.colorSpace = T.SRGBColorSpace;
+    milkyWay = map;
+    // Render at infinity behind the scene, including the smallest moons.
+    scene.background = map;
+  });
+}
+
 function setMap(view) {
   if (!view.body.texture || view.mapRequested) return;
   view.mapRequested = true;
@@ -813,9 +807,7 @@ async function main() {
   const ambient = new T.AmbientLight(0xf2f6ff, .32);
   const light = new T.DirectionalLight(0xfff1db, 2.65);
   scene.add(ambient, light, light.target);
-  const stars = createStars();
-  stars.renderOrder = -10;
-  scene.add(stars);
+  loadSky();
   const sphere = new T.SphereGeometry(1, 64, 40);
   sun = createSun(T);
   shadows = makeShadows(T,bodies.get(10).radii[0]/catalog.auKm);
@@ -863,7 +855,6 @@ async function main() {
     followCME();
     if (projectionDirty) updateProjection();
     controls.update();
-    stars.position.copy(camera.position);
     terrain.update(views.get(selected),camera,dom.clientHeight,shadowsOn);
     const sunPixels = views.get(10).radius*dom.clientHeight /
       (2*Math.tan(camera.fov*DEG/2)*Math.max(camera.position.length(),camera.near));
@@ -873,6 +864,9 @@ async function main() {
     requestAnimationFrame(animate);
   }
   if (query.has('qa')) window.solarQA = {
+    setSky(visible) {
+      scene.background = visible && milkyWay ? milkyWay : darkSky;
+    },
     cmeScreen() {
       const point = wind.centre(cmePoint)?.project(camera);
       const box = dom.getBoundingClientRect();
@@ -883,7 +877,7 @@ async function main() {
       parentLocked, parentScreen:orbitParent()?.world.clone().project(camera).toArray() ?? null,
       sunScreen:views.get(10).world.clone().project(camera).toArray(),
       magneticOn, magnetic:magnetic.state(activeSystem()),
-      renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState, shadowsOn,
+      renderer:renderer.info.render, wind:wind.mode, parker:wind.parkerState, shadowsOn, skyReady:!!milkyWay,
       cme:{...wind.cmeState, centre:wind.centre(cmePoint)?.toArray() ?? null},
       bodies:[...views.values()].map(v => ({id:v.body.id, visible:v.group.visible,
         texture:v.mapReady ?? false, radius:v.radius, position:v.world.toArray(),

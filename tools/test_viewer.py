@@ -60,6 +60,20 @@ def canvas_image(page):
     return Image.open(io.BytesIO(base64.b64decode(data))).convert("L")
 
 
+def check_sky_pixels(page):
+    wait(page, "solarQA.state().skyReady")
+    with_sky = canvas_image(page)
+    page.evaluate("solarQA.setSky(false)")
+    without_sky = canvas_image(page)
+    page.evaluate("solarQA.setSky(true)")
+    delta = ImageChops.difference(with_sky, without_sky)
+    width, height = delta.size
+    x, y = width // 2, height // 2
+    assert not delta.crop((x-15, y-15, x+15, y+15)).getbbox(), "Sky painted over the body"
+    changed = sum(delta.histogram()[8:])
+    assert changed > width * height * .05, ("Milky Way not visible", changed)
+
+
 def check_shadow_pixels(page, out, name, minimum):
     toggle = page.get_by_role("button", name="Shadows", exact=True)
     wait(page, "solarQA.state().shadowsOn")
@@ -282,6 +296,7 @@ def main():
         wait(page, "solarQA.state().bodies.find(b => b.id===401).texture")
         assert body(state(page),402)["visible"]
         canvas_pixels(page,70)
+        check_sky_pixels(page)
         capture(page,args.out,"phobos")
         page.locator("#search").fill("Deimos")
         target(page,402)
@@ -503,6 +518,7 @@ def main():
         capture(mobile, args.out, "mobile-sun")
         mobile.goto(urljoin(url, "?qa&body=Earth&date=2000-01-01T12:00:00Z"))
         wait(mobile,"window.solarQA && solarQA.state().bodies.find(b=>b.id===399).texture")
+        check_sky_pixels(mobile)
         assert mobile.locator("#objects").is_hidden()
         assert mobile.evaluate("document.documentElement.scrollWidth === innerWidth")
         canvas_pixels(mobile,90)

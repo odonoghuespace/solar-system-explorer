@@ -51,7 +51,12 @@
   [CelestiaContent's original credits](https://github.com/CelestiaProject/CelestiaContent).
 - Some maps are lower than 2K or include areas with incomplete observation
   coverage. Their prime-meridian registration is illustrative where not
-  specified by the supplying archive. Stars are decorative, not a catalog.
+  specified by the supplying archive.
+- Milky Way and stars: [NASA SVS Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851/),
+  NASA Goddard Space Flight Center Scientific Visualization Studio / Ernie Wright.
+  The 4K celestial map is
+  reprojected from equatorial to J2000 ecliptic coordinates and tone mapped
+  for display with `tools/export_sky.py`; it is not a photometric reference.
 - Three.js r160 and OrbitControls, and Lucide, are bundled with their licenses.
 
 ## Solar wind
