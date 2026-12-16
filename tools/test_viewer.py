@@ -544,7 +544,6 @@ def main():
         capture(mobile,args.out,"mobile-cme-compact")
         show_wind.tap()
         assert not mobile.get_by_role("checkbox",name="Solar wind",exact=True).is_checked()
-        check_terrain(mobile,url,args.out,"Mimas",601,40)
         mobile.get_by_role("checkbox",name="Solar wind",exact=True).check()
         mobile.get_by_role("combobox",name="CME run").select_option("outer")
         wait(mobile,f"solarQA.state().time==={first_utc}")
@@ -574,6 +573,7 @@ def main():
         assert before["frame"] == after["frame"] and after["visible"] and not after["flowVisible"]
         show_wind.tap()
         assert not mobile.get_by_role("checkbox",name="Solar wind",exact=True).is_checked()
+        check_terrain(mobile,url,args.out,"Mimas",601,40)
         assert not failures, failures
         browser.close()
     print("Desktop/mobile WebGL, measured terrain shadows, magnetic fields, orbital lock, Sun, ephemerides, Parker flow, and CME tracking passed.")
