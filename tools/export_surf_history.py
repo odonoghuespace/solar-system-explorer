@@ -167,12 +167,12 @@ def fill_subgrid(out, report, events):
     report.update(tracked=len(events),subgrid=len(missing))
 
 
-def neptune_limit(end):
+def neptune_limit(end, start=START):
     """Maximum daily Neptune distance in the same JPL pack used by the viewer."""
     root = ROOT / "data"
     s = json.loads((root / "planets.json").read_text())["899"]
     flat = np.fromfile(root / "planets.bin", dtype="<f8")
-    days = np.arange((end-START).days+2)
+    days = (start-START).days+np.arange((end-start).days+2)
     elapsed = (days*86400 - 43200 + 64.184 - s["start"])/s["step"]
     piece = np.floor(elapsed).astype(int)
     degree = s["degree"]+1
@@ -186,27 +186,29 @@ def neptune_limit(end):
     return float(np.linalg.norm(xyz,axis=1).max()/u.AU.to(u.km))
 
 
-def run(events, out, through, tail_days):
-    end = LAUNCH_END + timedelta(days=tail_days)
-    neptune = neptune_limit(end)
+def run(events, out, through, tail_days, *, start=START, launch_end=LAUNCH_END,
+        latitude=0, nlon=LON, wind_at_boundary=None, require_crossings=True):
+    end = launch_end + timedelta(days=tail_days)
+    neptune = neptune_limit(end,start)
     assert RADIAL_LIMIT_AU >= 1.1*neptune, neptune
     events = sorted(events,key=lambda e: e["injection"])
     first_step_seconds = (STEP-1)*(16*u.solRad/(4000*u.km/u.s)).to_value(u.s)
-    cr = float(carrington_rotation_number(Time(START - timedelta(seconds=first_step_seconds))))
-    span = (end-START).total_seconds()
+    cr = float(carrington_rotation_number(Time(start - timedelta(seconds=first_step_seconds))))
+    span = (end-start).total_seconds()
+    latitude_rad = np.deg2rad(latitude)
     with patch("surf.surf.user_data_dir",return_value=str(ROOT / ".cache" / "surf")):
         # All chunks share one inertial longitude grid and one evolving wind.
-        model = SURF(nlon=LON,cr_num=int(cr),cr_lon_init=(1-cr%1)*360*u.deg,
-                     frame="sidereal",latitude=0*u.deg,r_min=21.5*u.solRad,
+        model = SURF(nlon=nlon,cr_num=int(cr),cr_lon_init=(1-cr%1)*360*u.deg,
+                     frame="sidereal",latitude=latitude*u.deg,r_min=21.5*u.solRad,
                      r_max=(RADIAL_LIMIT_AU*u.AU).to(u.solRad),dr=16*u.solRad,
                      simtime=60*u.day,dt_scale=STEP,v_max=4000*u.km/u.s,solver="huxt",parallel=True)
         origin = model.time_init.to_datetime(timezone=timezone.utc)
         dt = model.dt.to_value(u.s)
         sample = STEP*dt
-        offset = (origin-START).total_seconds()
+        offset = (origin-start).total_seconds()
         period = model.rotation_period.to_value(u.s)
         angles = model.lon.to_value(u.rad)
-        map_angles = angles.reshape(MAP_LON,LON//MAP_LON).mean(axis=1)
+        map_angles = angles.reshape(MAP_LON,nlon//MAP_LON).mean(axis=1)
         r = model.r.to_value(u.AU)
         km_to_au = u.km.to(u.AU)
         outer = r[-1]
@@ -249,7 +251,7 @@ def run(events, out, through, tail_days):
             previous = active
             active = np.union1d(active,injecting)
             if state is not None:
-                shape = (len(active),2,LON)
+                shape = (len(active),2,nlon)
                 next_r, next_v = np.full(shape,np.nan),np.full(shape,np.nan)
                 pos = np.searchsorted(active,previous)
                 next_r[pos],next_v[pos] = state["cme_r"],state["cme_v"]
@@ -257,21 +259,24 @@ def run(events, out, through, tail_days):
                 model.nt_out = count
                 model.model_time,model.time_out = local*u.s,np.arange(count)*sample*u.s
             lon = angles[None,:]-2*np.pi*absolute[:,None]/period
-            wind = 370+205*np.exp((np.cos(lon-.35)-1)/.18)+85*np.exp((np.cos(lon-3.8)-1)/.2)
+            if wind_at_boundary is None:
+                wind = 370+205*np.exp((np.cos(lon-.35)-1)/.18)+85*np.exp((np.cos(lon-3.8)-1)/.2)
+            else:
+                wind = wind_at_boundary(lon,absolute,origin,cr)
             flags = np.zeros_like(wind,dtype=int)
             if len(injecting):
                 injection_params = params[injecting]
                 mapping = np.r_[0,np.searchsorted(active,injecting)+1]
                 for j,angle in enumerate(angles):
                     wind[:,j],slot,_,_ = add_cmes_to_input_series(wind[:,j],absolute,angle,
-                        model.r[0].to_value(u.km),injection_params,0)
+                        model.r[0].to_value(u.km),injection_params,latitude_rad)
                     flags[:,j] = mapping[slot.astype(int)]
             model.input_v_ts,model.input_v_ts_flag = wind*u.km/u.s,True
             model.input_iscme_ts,model.input_iscme_ts_flag = flags,True
             model._chunk_n_cme = len(active)
             model.v_grid = model._zeros_grid(model.kms)
             model.solve([])
-            speed = model.v_grid.to_value(u.km/u.s).reshape(count,len(r),MAP_LON,LON//MAP_LON).mean(axis=3)
+            speed = model.v_grid.to_value(u.km/u.s).reshape(count,len(r),MAP_LON,nlon//MAP_LON).mean(axis=3)
             assert np.isfinite(speed).all() and speed.min() > 0
             tracers = model.cme_particles_r.value*km_to_au
             q,density = density_snapshots(previous_speed,q,speed,sample,r)
@@ -297,31 +302,32 @@ def run(events, out, through, tail_days):
                 payload += np.array([len(limits)],dtype="<u2").tobytes()+limits.tobytes()
             # Do not retain old tracer slots once their entire tail has left.
             # Keep a still-injecting or not-yet-complete pulse across the restart.
-            rr = np.stack([model._final_cme_r_state[j] for j in range(LON)],axis=-1)
-            vv = np.stack([model._final_cme_v_state[j] for j in range(LON)],axis=-1)
+            rr = np.stack([model._final_cme_r_state[j] for j in range(nlon)],axis=-1)
+            vv = np.stack([model._final_cme_v_state[j] for j in range(nlon)],axis=-1)
             tail = rr[:,1]*km_to_au
             finished = np.any(np.isfinite(tail),axis=1) & np.all(~np.isfinite(tail) | (tail >= outer-1e-5),axis=1)
             tails[active[finished]] = True
             live = ~finished & (np.any(np.isfinite(rr[:,0]),axis=1) | (launch[active]+12*3600 > absolute[-1]))
             active = active[live]
-            state = {"v":np.column_stack([model._final_v_state[j] for j in range(LON)]),
+            state = {"v":np.column_stack([model._final_v_state[j] for j in range(nlon)]),
                      "cme_r":rr[live],"cme_v":vv[live]}
             model._set_time_grid(buffertime=0*u.s)
             file = f"detail-{first//FRAMES:03}.bin.gz"
             (out/file).write_bytes(gzip.compress(payload,compresslevel=6,mtime=0))
             chunks.append(dict(file=file,start=first,count=count))
             if first//FRAMES%12 == 0 or first+count == total:
-                print(f"{first+count}/{total} snapshots, {np.count_nonzero(reached>=0)} outer crossings",flush=True)
-    assert np.all((reached >= 0) | ~started), np.flatnonzero(started & (reached < 0))
-    assert np.all(tails | ~started), np.flatnonzero(started & ~tails)
+                print(f"{latitude:+g} deg: {first+count}/{total} snapshots, {np.count_nonzero(reached>=0)} outer crossings",flush=True)
+    if require_crossings:
+        assert np.all((reached >= 0) | ~started), np.flatnonzero(started & (reached < 0))
+        assert np.all(tails | ~started), np.flatnonzero(started & ~tails)
     for i,e in enumerate(events):
         frame = int(reached[i])
         e["crossingFrame"] = frame if frame >= 0 else None
         e["rays"] = len(track_lons[i])
-        e["status"] = "tracked" if frame >= 0 else "no resolved equatorial injection"
+        e["status"] = "tracked" if frame >= 0 or started[i] else "no resolved injection"
     first_utc = origin + timedelta(seconds=(STEP-1)*dt)
-    report = dict(domain="history",format="delta-log-u8-density-tracks-v2",first=START.isoformat(),
-                  launchEnd=LAUNCH_END.isoformat(),last=end.isoformat(),catalogThrough=through.isoformat(),
+    report = dict(domain="history",format="delta-log-u8-density-tracks-v2",first=start.isoformat(),
+                  launchEnd=launch_end.isoformat(),last=end.isoformat(),catalogThrough=through.isoformat(),
                   firstSample=first_utc.isoformat(),sampleSeconds=sample,count=total,framesPerFile=FRAMES,
                   orientationUtc=origin.isoformat(),r=r.tolist(),lon=map_angles.tolist(),trackLon=angles.tolist(),
                   maxNeptuneAU=neptune,targetAU=RADIAL_LIMIT_AU,trackStepAU=TRACK_STEP_AU,

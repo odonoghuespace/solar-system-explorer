@@ -159,6 +159,46 @@ def set_date(page, date, hour="12:00"):
     wait(page, f"solarQA.state().renderedTime === {ms}")
 
 
+def check_surf_volume(page,out,prefix):
+    page.get_by_role("combobox",name="CME run").select_option("volume2024")
+    wait(page,"solarQA.state().cme.domain==='volume2024' && solarQA.state().cme.visible")
+    set_date(page,"2024-05-11")
+    wait(page,"Math.abs(solarQA.state().time-solarQA.state().cme.frameUtc)<116878000 && "
+              "solarQA.state().cme.volume?.triangles>100 && solarQA.state().cme.volume.verticalSpan>.25")
+    volume = state(page)["cme"]["volume"]
+    assert volume["latitudes"] == volume["windLevels"] == 11
+    before = canvas_pixels(page,95)
+    capture(page,out,f"{prefix}-surf-2024")
+    shells = page.get_by_role("combobox",name="CME shells",exact=True)
+    shells.select_option("all")
+    wait(page,f"solarQA.state().cme.volume.triangles>{volume['triangles']}")
+    shells.select_option("recent")
+    latitude = page.get_by_role("combobox",name="Wind latitude")
+    latitude.select_option("-32")
+    wait(page,"solarQA.state().cme.volume.windLevels===1")
+    south = canvas_pixels(page,95)
+    assert south != before
+    latitude.select_option("32")
+    assert canvas_pixels(page,95) != south
+    field = page.get_by_role("combobox",name="CME map quantity")
+    field.select_option("speed")
+    speed = canvas_pixels(page,95)
+    field.select_option("scaled")
+    assert canvas_pixels(page,95) != speed
+    flow = page.get_by_role("checkbox",name="Solar wind",exact=True)
+    flow.uncheck()
+    wait(page,"!solarQA.state().cme.flowVisible && solarQA.state().cme.volume.triangles>100")
+    capture(page,out,f"{prefix}-surf-shell")
+    page.get_by_role("button",name="Follow CME",exact=True).click()
+    wait(page,"solarQA.state().selected==='cme' && solarQA.state().cme.centre")
+    page.get_by_role("button",name="Follow CME",exact=True).click()
+    page.get_by_role("checkbox",name="CME shell",exact=True).uncheck()
+    wait(page,"!solarQA.state().cme.volume.triangles")
+    page.get_by_role("checkbox",name="CME shell",exact=True).check()
+    page.get_by_role("combobox",name="CME run").select_option("history")
+    wait(page,"solarQA.state().cme.domain==='history' && solarQA.state().cme.visible")
+
+
 def check_fields_and_lock(page, out):
     requests = []
     page.on("request", lambda request: requests.append(request.url)
@@ -379,7 +419,7 @@ def main():
         assert not wind_map.is_checked() and not state(page)["cme"]["flowVisible"]
         wind_map.check()
         archive = page.get_by_role("combobox",name="CME run")
-        assert archive.locator("option").count() == 2
+        assert archive.locator("option").count() == 3
         archive.select_option("outer")
         wait(page,"solarQA.state().cme.domain==='outer' && solarQA.state().cme.visible")
         first_utc = int(datetime.fromisoformat("2013-04-11T07:24:00+00:00").timestamp()*1000)
@@ -531,6 +571,7 @@ def main():
         wait(page,f"solarQA.state().cme.visible && solarQA.state().cme.tracks>0 && solarQA.state().cme.frame>{before_boundary}")
         assert datetime.fromtimestamp(state(page)["cme"]["last"]/1000, timezone.utc).year == 2027
         capture(page,args.out,"cme-archive-2026")
+        check_surf_volume(page,args.out,"desktop")
         page.locator("#wind-mode").select_option("parker")
         wait(page,"solarQA.state().wind==='parker' && solarQA.state().selected===0")
         check_terrain(page,url,args.out,"Moon",301,40)
@@ -632,6 +673,7 @@ def main():
         assert before["frame"] == after["frame"] and after["visible"] and not after["flowVisible"]
         show_wind.tap()
         assert not mobile.get_by_role("checkbox",name="Solar wind",exact=True).is_checked()
+        check_surf_volume(mobile,args.out,"mobile")
         check_terrain(mobile,url,args.out,"Mimas",601,40)
         assert not failures, failures
         browser.close()

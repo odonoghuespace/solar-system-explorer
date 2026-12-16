@@ -491,6 +491,7 @@ function frameCamera(top = false, moons = false) {
   }
   const direction = new T.Vector3().subVectors(camera.position, lastTarget).normalize();
   if (!selected || selected === CME || direction.lengthSq() < .5) direction.set(.12, 1, .65).normalize();
+  if (!selected && wind?.mode === 'cme' && wind.cmeState.domain === 'volume2024') direction.set(.28,.61,1).normalize();
   if (top) direction.set(0,1,.001).normalize();
   if (view && !top) {
     // Start on the illuminated hemisphere; subsequent dragging can see the night side.
@@ -554,6 +555,7 @@ function updateFacts() {
   if (selected === CME) {
     $('kind').textContent = 'CORONAL MASS EJECTION';
     label.textContent = wind.selectedEvent ? `${wind.selectedEvent.first.slice(0,10)} CME`
+      : wind.cmeState.domain === 'volume2024' ? '2024 CME'
       : wind.cmeState.domain === 'history' ? 'Archive CME' : '11 April 2013 CME';
     const centre = wind.centre(cmePoint);
     if (centre) fact('From Sun',`${fmt.format(centre.length())} AU`);

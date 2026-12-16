@@ -46,6 +46,12 @@ catalog of planetary satellites.
   The outlines use 432 longitude rays (0.83 degrees apart); the speed and
   density maps use 48. SURF starts with the CME boundaries alone. Turn on
   **Solar wind** to show the flow, and use **Density × r²** to see distant compressions.
+- **2024 · 3D wind & CMEs** uses 11 modeled solar latitudes with a HelioMAS
+  wind boundary. Show all wind latitudes or inspect one at a time. Gold
+  shells connect neighboring CME tracer slices. The latest six visible
+  shells are shown by default; select **All in view** to include the rest.
+  Wind and shells can be toggled independently; the 2025 tail propagates
+  2024 launches only.
 
 No backend or third-party requests at runtime. Major moon ephemerides are loaded
 on demand in five-year packs. Serve the checkout with:

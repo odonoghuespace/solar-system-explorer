@@ -124,6 +124,21 @@
   feedback, or pickup-ion sources in this layer. The speed between stored
   samples is linearly interpolated for density transport. The separate April
   2013 detailed replay still uses the original pressure-coupled hydro model.
+- **2024 latitude run:** [Predictive Science HelioMAS](https://www.predsci.com/mhdweb/overview.php)
+  HMI MAST 0201 wind maps at 30 solar radii (Carrington rotations 2276–2301)
+  are blended in time and used at SURF's 21.5 solar-radius inner boundary.
+  Independent SURF/HUXt radial solves use 11 latitude slices from 80° S to
+  80° N and 192 longitude rays per slice, with 48 longitudes for the displayed
+  wind. The run spins up from October 2023, displays from January 2024, and
+  carries the 2024 launches through August 2025 to the 33.5 AU domain edge.
+  Eruptions use the existing catalog and its observing biases; a fitted cone
+  can miss every grid cell, or overlap and be superseded near the source.
+  Shells connect resolved front/rear tracers only, not the shock. Wind speed
+  is solved independently on each ray. Density is the same radial
+  particle-conservation calculation as the equatorial archive; there is no
+  cross-latitude flow or magnetic deflection. The viewer draws colored
+  latitude surfaces rather than interpolating unmodeled wind at the poles.
+  The model is a historical reconstruction, not measured wind.
 
 ## Shadows and Sun
 
@@ -181,6 +196,8 @@ python tools/estimate_surf_storage.py
 python tools/fetch_cme_catalog.py --end 2026-12-14
 python tools/export_surf_history.py --through 2026-12-14T23:59:59Z
 python tools/validate_surf_history.py
+python tools/export_surf_2024.py --mas .cache/mas2024
+python tools/pack_surf_volume.py .cache/surf-2024-slices data/surf-2024-volume
 python tools/test_viewer.py http://localhost:8769
 ```
 
