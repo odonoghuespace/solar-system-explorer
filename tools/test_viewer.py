@@ -286,6 +286,9 @@ def main():
         browser = play.chromium.launch(executable_path=args.browser or None,
             args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         page = browser.new_page(viewport={"width": 1440, "height": 900})
+        # An unversioned loader could be stale while the new menu is already live.
+        for module in ("viewer.js", "wind.js", "surf-cme.js", "surf-volume.js"):
+            page.route(urljoin(url, module), lambda route: route.abort())
         for p in [page]:
             p.on("pageerror", lambda error: failures.append(str(error)))
             p.on("response", lambda r: failures.append(f"{r.status} {r.url}") if r.status >= 400 else None)

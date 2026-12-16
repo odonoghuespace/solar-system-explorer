@@ -1,5 +1,5 @@
 import { DEG } from './ephemeris.js';
-import { interpolateTracers, tracerTarget } from './surf-cme.js';
+import { interpolateTracers, tracerTarget } from './surf-cme.js?v=2024-volume-2';
 
 export function latitudePoint(r, phi, lat) {
   const p = r*Math.cos(lat);

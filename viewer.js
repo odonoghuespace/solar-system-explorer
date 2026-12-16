@@ -2,7 +2,7 @@ import * as T from './vendor/three.module.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { DAY, DEG, START, END, clamp, wrap, epochSeconds, attitude, toWorld,
   chunkYear, loadPack, packPosition, orbitalBounds, parkerAzimuth } from './ephemeris.js';
-import { makeWind } from './wind.js';
+import { makeWind } from './wind.js?v=2024-volume-2';
 import { createSun } from './sun.js';
 import { makeShadows, ringRanges } from './shadows.js';
 import { makeTerrain } from './terrain.js';

@@ -1,6 +1,6 @@
 import { DAY, parkerAzimuth, wrap } from './ephemeris.js';
-import { openCME, frameAtUtc, metric, tracerSegments, tracerTarget, interpolateTracers, radialMotion } from './surf-cme.js';
-import { makeVolume } from './surf-volume.js';
+import { openCME, frameAtUtc, metric, tracerSegments, tracerTarget, interpolateTracers, radialMotion } from './surf-cme.js?v=2024-volume-2';
+import { makeVolume } from './surf-volume.js?v=2024-volume-2';
 
 export function makeWind(T, scene, auKm, onChange, clock) {
   const $ = id => document.getElementById(id);
