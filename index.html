@@ -6,9 +6,9 @@
   <meta name="description" content="Explore the planets, moons and solar wind in an interactive, ephemeris-based 3D solar system.">
   <title>Solar System Explorer</title>
   <link rel="icon" href="./assets/maps/earth.jpg">
-  <link rel="stylesheet" href="./styles.css?v=stable-scale-1">
+  <link rel="stylesheet" href="./styles.css?v=credits-1">
   <script src="./vendor/lucide.min.js" defer></script>
-  <script type="module" src="./viewer.js?v=stable-scale-1"></script>
+  <script type="module" src="./viewer.js?v=credits-1"></script>
 </head>
 <body>
   <main id="workspace">
@@ -106,6 +106,7 @@
       <div class="ticks"><span>1950</span><span>1975</span><span>2000</span><span>2025</span><span>2050</span></div>
     </section>
     <div id="notice" role="status">Loading ephemerides...</div>
+    <p id="credits">Data: <a href="https://ssd.jpl.nasa.gov/sats/ephem/files.html" target="_blank" rel="noopener">JPL/NAIF SPICE</a> · <a href="https://github.com/University-of-Reading-Space-Science/SURF" target="_blank" rel="noopener">SURF</a>/HUXt (Univ. of Reading)<span class="wide"> · <a href="https://ccmc.gsfc.nasa.gov/tools/DONKI/" target="_blank" rel="noopener">NASA DONKI</a> &amp; <a href="https://cdaw.gsfc.nasa.gov/CME_list/HALO/halo.html" target="_blank" rel="noopener">SOHO/LASCO</a> · IGRF-14, JRM33, Cassini 11, Q3, O8 fields</span>. Maps: <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a> (CC BY 4.0), NASA/JPL/USGS<span class="wide">, P. Schenk, P. Stooke, ItzImcool</span> et al.<span class="wide"> Sky: <a href="https://svs.gsfc.nasa.gov/4851/" target="_blank" rel="noopener">NASA SVS</a>, <a href="https://github.com/ofrohn/d3-celestial" target="_blank" rel="noopener">D3-Celestial</a>.</span> <a class="all" href="https://github.com/odonoghuespace/solar-system-explorer/blob/main/SOURCES.md" target="_blank" rel="noopener">Full credits</a></p>
   </main>
   <dialog id="information">
     <form method="dialog"><button class="icon close" value="close" aria-label="Close" title="Close"><i data-lucide="x"></i></button></form>
@@ -121,7 +122,10 @@
     <p>Overview enlarges all globes and moon systems by the same factor, with small markers for distant bodies. True scale uses physical sizes and distances. Orbit lines follow the ephemerides and are sampled more finely around the selected object.</p>
     <p>Shadows use physical sizes and positions in both scale modes. The Sun's surface and prominences are procedural, not a record of solar activity on the selected date.</p>
     <p>The Parker spiral is an analytic, constant-speed magnetic field guide. The <a href="https://github.com/University-of-Reading-Space-Science/SURF">SURF</a> archive uses observed eruption dates and an idealised ambient wind. Density is transported through the modelled wind without changing its speed. The outline highlights modelled CME plasma, not a shock or magnetic field. The <a href="https://ccmc.gsfc.nasa.gov/assessment/topics/SEP/campaign2020/20130411.php">11 April 2013</a> detailed replay uses a separate hydrodynamic density model.</p>
-    <p>Maps: <a href="https://www.solarsystemscope.com/textures/">Solar System Scope (CC BY 4.0)</a>, NASA/JPL/USGS and mission teams. Sky: <a href="https://svs.gsfc.nasa.gov/4851/">NASA SVS Deep Star Maps</a>. The <a href="./SOURCES.md">source notes</a> list individual maps and numerical checks.</p>
+    <p>Maps: <a href="https://www.solarsystemscope.com/textures/">Solar System Scope (CC BY 4.0)</a>, NASA/JPL/USGS and mission teams. Sky: <a href="https://svs.gsfc.nasa.gov/4851/">NASA SVS Deep Star Maps</a>. The <a href="https://github.com/odonoghuespace/solar-system-explorer/blob/main/SOURCES.md" target="_blank" rel="noopener">source notes</a> list individual maps and numerical checks.</p>
+    <p><strong>Map credits:</strong> Phobos: Phil Stooke (NASA PDS Small Bodies Maps) and Askaniy Anpilogov (CC BY 3.0); Deimos: Phil Stooke (CC0). Ariel and Miranda: ItzImcool, Paul Schenk, NASA/JPL and Ted Stryk (CC BY-SA 4.0). Saturn's major moons: Cassini mosaics by Paul Schenk via <a href="https://github.com/CelestiaProject/CelestiaContent">CelestiaContent</a>, with Björn Jónsson's albedo map for Rhea; Hyperion: ItzImcool (CC BY 4.0). Umbriel, Titania and Oberon: ItzImcool using maps by Paul Schenk, processing by Ted Stryk and a Phil Stooke mosaic. Pluto: <a href="https://www.usgs.gov/media/images/pluto-global-mosaic-new-horizons-july-2017">USGS New Horizons mosaic</a> (NASA/JHUAPL/SwRI). Earth city lights: <a href="https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/">NASA Earth Observatory Black Marble</a>. Milky Way: NASA Goddard SVS / Ernie Wright.</p>
+    <p><strong>Terrain:</strong> Moon <a href="https://svs.gsfc.nasa.gov/4720/">LRO LOLA (NASA SVS CGI Moon Kit)</a>; Mars MGS MOLA MEGDR; Enceladus USGS Cassini DEM (Schenk &amp; McKinnon 2024); Phobos Willner et al. (Mars Express HRSC/Viking); Deimos Ernst et al. (2023); Mimas Gaskell; Hyperion Thomas, Joseph &amp; Ansty; shape models via CelestiaContent.</p>
+    <p><strong>Solar wind and fields:</strong> SURF/HUXt (University of Reading Space Science); CME inputs from <a href="https://ccmc.gsfc.nasa.gov/tools/DONKI/">NASA DONKI</a> cone fits and <a href="https://cdaw.gsfc.nasa.gov/CME_list/HALO/halo.html">SOHO/LASCO halo CMEs</a>; April 2013 cone fit by NOAA via NASA CCMC. Field lines from the <a href="https://github.com/odonoghuespace/russell-mcpherron">Russell-McPherron viewer</a>: IGRF-14, Juno JRM33, Cassini 11, Voyager Q3 and O8. Software: Three.js, Lucide, D3-Celestial by Olaf Frohn.</p>
     <p>Earth's clouds and city lights are fixed satellite-derived composites. The day/night boundary follows the selected date and time. Constellation lines and names are from D3-Celestial.</p>
   </dialog>
 </body>

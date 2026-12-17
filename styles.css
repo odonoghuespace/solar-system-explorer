@@ -35,7 +35,7 @@ button[aria-pressed=true], .body-button[aria-current=true] { color: var(--accent
 svg { width: 17px; height: 17px; flex-shrink: 0; vertical-align: middle; }
 .icon { display: inline-grid; width: 35px; height: 35px; min-width: 35px; place-items: center; padding: 0; }
 #catalog, #inspector, #wind, #timeline { position: absolute; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); z-index: 3; }
-#catalog { top: 64px; left: 18px; width: 228px; max-height: calc(100% - 205px); overflow: hidden; display: flex; flex-direction: column; }
+#catalog { top: 64px; left: 18px; width: 228px; max-height: calc(100% - 240px); overflow: hidden; display: flex; flex-direction: column; }
 .catalog-top, .search { display: flex; align-items: center; gap: 7px; margin: 7px; }
 .catalog-top .line-button { display: flex; align-items: center; gap: 7px; flex: 1; text-align: left; padding: 0 9px; }
 #objects:not([hidden]) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -98,6 +98,9 @@ input[type=range] { accent-color: var(--accent); width: 100%; margin: 3px 0; dis
 .ticks { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; }
 #notice { z-index: 4; position: absolute; left: 50%; top: 55px; transform: translateX(-50%); max-width: 60%; padding: 7px 10px; background: #161e2a; border-radius: 5px; font-size: .85rem; text-align: center; }
 #notice:empty { display: none; }
+#credits { position: absolute; z-index: 3; left: 18px; right: 290px; bottom: calc(var(--timeline-height, 93px) + 21px); color: var(--muted); font-size: .72rem; line-height: 1.4; text-shadow: 0 1px 3px #000, 0 0 5px #000; }
+#credits a { color: inherit; text-decoration: underline; text-decoration-color: #aab5c466; text-underline-offset: 2px; }
+#credits a:hover, #credits .all { color: var(--accent); }
 #information { color: inherit; width: min(570px, 94vw); max-height: 90dvh; border: 1px solid var(--border); border-radius: 7px; background: #11151d; padding: 22px; }
 #information::backdrop { background: #000a; }
 #information p { margin-top: 13px; line-height: 1.48; }
@@ -109,7 +112,9 @@ input[type=range] { accent-color: var(--accent); width: 100%; margin: 3px 0; dis
   #cme-pane .cme-layers { display: grid; grid-template-columns: 1fr auto; gap: 0 5px; }
   #flow-control { grid-column: 1; }
   #cme-follow { grid-column: 2; grid-row: 1 / span 2; }
-  #catalog { width: 174px; left: 8px; top: 57px; max-height: calc(100% - 212px); }
+  #catalog { width: 174px; left: 8px; top: 57px; max-height: calc(100% - 250px); }
+  #credits { left: 8px; right: 222px; bottom: calc(var(--timeline-height, 132px) + 14px); }
+  #credits .wide { display: none; }
   .mast { left: 8px; right: 8px; top: 9px; }
   #scene-controls { top: 58px; right: 8px; }
   #inspector { right: 8px; bottom: 223px; width: 172px; padding: 8px; }

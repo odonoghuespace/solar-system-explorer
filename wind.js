@@ -455,7 +455,7 @@ export function makeWind(T, scene, auKm, onChange, clock) {
   const expandWind = $('wind-expand');
   new ResizeObserver(([entry]) => {
     const height = entry.target.offsetHeight;
-    $('wind').style.setProperty('--timeline-height', `${height}px`);
+    $('workspace').style.setProperty('--timeline-height', `${height}px`);
   }).observe($('timeline'));
   new ResizeObserver(([entry]) => {
     $('workspace').style.setProperty('--wind-height', `${entry.target.offsetHeight}px`);
