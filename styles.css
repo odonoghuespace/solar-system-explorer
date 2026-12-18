@@ -22,6 +22,8 @@ body { margin: 0; }
 .mast-tools { display: flex; gap: 5px; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 7px 11px; background: #11151dcc; border-radius: 6px; }
 .brand svg { color: var(--accent); }
+.more-anim { display: block; margin: 0 0 3px; color: #9aa8b6; font-size: 12px; text-decoration: none; pointer-events: auto; }
+.more-anim:hover, .more-anim:focus-visible { color: #fff; text-decoration: underline; }
 h1, h2, p { margin: 0; }
 h1 { font-size: 1.08rem; font-weight: 650; }
 h2 { font-size: 1.25rem; }
@@ -35,7 +37,7 @@ button[aria-pressed=true], .body-button[aria-current=true] { color: var(--accent
 svg { width: 17px; height: 17px; flex-shrink: 0; vertical-align: middle; }
 .icon { display: inline-grid; width: 35px; height: 35px; min-width: 35px; place-items: center; padding: 0; }
 #catalog, #inspector, #wind, #timeline { position: absolute; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); z-index: 3; }
-#catalog { top: 64px; left: 18px; width: 228px; max-height: calc(100% - 240px); overflow: hidden; display: flex; flex-direction: column; }
+#catalog { top: 82px; left: 18px; width: 228px; max-height: calc(100% - 258px); overflow: hidden; display: flex; flex-direction: column; }
 .catalog-top, .search { display: flex; align-items: center; gap: 7px; margin: 7px; }
 .catalog-top .line-button { display: flex; align-items: center; gap: 7px; flex: 1; text-align: left; padding: 0 9px; }
 #objects:not([hidden]) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -112,7 +114,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; margin: 3px 0; dis
   #cme-pane .cme-layers { display: grid; grid-template-columns: 1fr auto; gap: 0 5px; }
   #flow-control { grid-column: 1; }
   #cme-follow { grid-column: 2; grid-row: 1 / span 2; }
-  #catalog { width: 174px; left: 8px; top: 57px; max-height: calc(100% - 250px); }
+  #catalog { width: 174px; left: 8px; top: 74px; max-height: calc(100% - 267px); }
   #credits { left: 8px; right: 222px; bottom: calc(var(--timeline-height, 132px) + 14px); }
   #credits .wide { display: none; }
   .mast { left: 8px; right: 8px; top: 9px; }
